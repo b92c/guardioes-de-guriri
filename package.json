@@ -1,0 +1,24 @@
+{
+  "name": "guardioes-de-guriri",
+  "private": true,
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "generate:assets": "node apps/web/scripts/generate-assets.mjs",
+    "dev:api": "npm --workspace=@guriri/api run dev",
+    "dev:web": "npm --workspace=@guriri/web run dev",
+    "dev": "concurrently -n API,WEB -c cyan,green \"npm run dev:api\" \"npm run dev:web\"",
+    "build:shared": "npm --workspace=@guriri/shared run build",
+    "build:api": "npm --workspace=@guriri/api run build",
+    "build:web": "npm --workspace=@guriri/web run build",
+    "build": "npm run build:shared && npm run build:api && npm run build:web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

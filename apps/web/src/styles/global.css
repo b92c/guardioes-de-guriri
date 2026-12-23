@@ -1,0 +1,369 @@
+:root {
+  --wood-frame: #734222;
+  --wood-light: #a66838;
+  --parchment-light: #f2e2c4;
+  --parchment-shadow: #dfc59b;
+  --text-dark: #332014;
+  --gold: #f2b705;
+  --turquoise: #24a19c;
+  --ocean-deep: #126b82;
+  --restinga: #5fa846;
+  --danger: #b42318;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--ocean-deep);
+  color: var(--text-dark);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.45;
+}
+
+.large-text {
+  font-size: 1.15rem;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Stardew-inspired wooden frame + parchment panel */
+.stardew-panel {
+  background: var(--parchment-light);
+  border: 4px solid var(--wood-frame);
+  box-shadow:
+    inset 0 0 0 3px var(--wood-light),
+    0 6px 18px rgba(20, 27, 51, 0.35);
+  border-radius: 6px;
+  color: var(--text-dark);
+}
+
+.stardew-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  background: var(--wood-light);
+  color: #fffaf0;
+  border: 3px solid var(--wood-frame);
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.15s ease;
+}
+
+.stardew-btn:hover {
+  background: #ba7843;
+}
+
+.stardew-btn:active {
+  transform: translateY(1px);
+}
+
+.stardew-btn:focus-visible,
+input:focus-visible,
+button:focus-visible {
+  outline: 3px solid #0b57d0;
+  outline-offset: 2px;
+}
+
+.stardew-btn-secondary {
+  background: var(--parchment-shadow);
+  color: var(--text-dark);
+}
+
+.stardew-btn-secondary:hover {
+  background: #d3b382;
+}
+
+/* Accessible Native Dialogs (Modern Web Guidance) */
+dialog {
+  padding: 0;
+  border: none;
+  background: transparent;
+  max-width: min(92vw, 600px);
+  width: 100%;
+  margin: auto;
+}
+
+dialog[open] {
+  display: block;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(20, 27, 51, 0.68);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Auth Screen */
+.auth-wrapper {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  background: linear-gradient(180deg, #126b82 0%, #24a19c 55%, #e6c78a 100%);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 520px;
+  padding: 1.5rem;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-block-end: 1rem;
+}
+
+.form-field label {
+  font-weight: 700;
+}
+
+.form-field input[type='email'],
+.form-field input[type='password'],
+.form-field input[type='text'] {
+  font: inherit;
+  font-size: max(1rem, 1em);
+  min-height: 48px;
+  padding: 0.6rem 0.75rem;
+  border: 2px solid var(--wood-frame);
+  border-radius: 6px;
+  background: #fffcf5;
+  color: var(--text-dark);
+}
+
+.form-field input:user-invalid {
+  border-color: var(--danger);
+  background: #fff5f5;
+}
+
+.password-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+.password-row input {
+  flex: 1;
+}
+
+.hero-picker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin-block: 0.5rem 1rem;
+}
+
+.hero-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.75rem;
+  border: 3px solid var(--wood-frame);
+  border-radius: 8px;
+  background: var(--parchment-shadow);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  color: var(--text-dark);
+}
+
+.hero-option[aria-pressed='true'] {
+  background: #fff7df;
+  border-color: var(--turquoise);
+  box-shadow: 0 0 0 3px var(--gold);
+}
+
+.consent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin-block-end: 1rem;
+  font-size: 0.92rem;
+}
+
+.consent-row input[type='checkbox'] {
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  accent-color: var(--restinga);
+  flex-shrink: 0;
+}
+
+.error-banner {
+  background: #fde8e8;
+  border: 2px solid var(--danger);
+  color: #7f1d1d;
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+  margin-block-end: 1rem;
+  font-weight: 600;
+}
+
+/* Game Stage & HUD */
+.game-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0e4f61;
+}
+
+.phaser-root {
+  width: 100%;
+  height: 100%;
+}
+
+.phaser-root canvas {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.hud-top {
+  position: absolute;
+  top: 0.75rem;
+  left: 0.75rem;
+  right: 0.75rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  pointer-events: none;
+  flex-wrap: wrap;
+}
+
+.hud-top > * {
+  pointer-events: auto;
+}
+
+.hud-card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.85rem;
+}
+
+.xp-bar-track {
+  width: 130px;
+  height: 12px;
+  background: var(--parchment-shadow);
+  border: 2px solid var(--wood-frame);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.xp-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--restinga), var(--gold));
+  transition: width 0.25s ease;
+}
+
+.hud-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.toast-banner {
+  position: absolute;
+  top: 5.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.5rem 1rem;
+  font-weight: 700;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.dialogue-footer {
+  position: absolute;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(92vw, 680px);
+  padding: 0.9rem 1.1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  z-index: 15;
+}
+
+.controls-hint {
+  position: absolute;
+  bottom: 0.6rem;
+  left: 0.75rem;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.82rem;
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.touch-controls {
+  position: absolute;
+  bottom: 1rem;
+  left: 1rem;
+  right: 1rem;
+  display: none;
+  justify-content: space-between;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.touch-controls > * {
+  pointer-events: auto;
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .touch-controls {
+    display: flex;
+  }
+  .controls-hint {
+    display: none;
+  }
+}
+
+.dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 46px);
+  grid-template-rows: repeat(3, 46px);
+  gap: 4px;
+}
+
+.dpad button,
+.action-pad button {
+  min-height: 46px;
+  min-width: 46px;
+  border-radius: 8px;
+  border: 3px solid var(--wood-frame);
+  background: rgba(242, 226, 196, 0.88);
+  color: var(--text-dark);
+  font-weight: 800;
+  font-size: 1rem;
+}
+
+.action-pad button {
+  padding: 0.75rem 1.1rem;
+  background: var(--gold);
+}
