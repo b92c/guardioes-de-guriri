@@ -11,7 +11,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 async function bootstrap() {
   await store.init();
 
-  const app = Fastify({ logger: true });
+  const app = Fastify({ logger: true, trustProxy: true });
 
   await app.register(cors, {
     origin: true,

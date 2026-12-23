@@ -10,7 +10,7 @@ RUN npm install --workspace=@guriri/shared --workspace=@guriri/web --include-wor
 COPY packages/shared ./packages/shared
 COPY apps/web ./apps/web
 
-RUN npm run generate:assets && npm run build:shared && npm run build:web
+RUN npm run build:shared && npm run build:web
 
 FROM nginx:1.27-alpine
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf

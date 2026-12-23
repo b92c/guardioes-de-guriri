@@ -1,0 +1,54 @@
+name: guardioes-de-guriri
+services:
+  guriri-api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    image: guardioes-de-guriri/api:prod
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      HOST: "0.0.0.0"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+      COOKIE_SECRET: ${COOKIE_SECRET:?COOKIE_SECRET is required}
+    networks:
+      guriri-internal:
+        aliases:
+          - api
+      dokploy-network: {}
+    expose:
+      - "3001"
+
+  guriri-web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    image: guardioes-de-guriri/web:prod
+    restart: unless-stopped
+    depends_on:
+      - guriri-api
+    expose:
+      - "80"
+    networks:
+      - guriri-internal
+      - dokploy-network
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.guardioes-guriri-web.rule=Host(`guardioes-guriri.b92c.dev`)
+      - traefik.http.routers.guardioes-guriri-web.entrypoints=web
+      - traefik.http.routers.guardioes-guriri-web.middlewares=redirect-to-https@file
+      - traefik.http.routers.guardioes-guriri-web.service=guardioes-guriri-web
+      - traefik.http.routers.guardioes-guriri-websecure.rule=Host(`guardioes-guriri.b92c.dev`)
+      - traefik.http.routers.guardioes-guriri-websecure.entrypoints=websecure
+      - traefik.http.routers.guardioes-guriri-websecure.tls.certresolver=letsencrypt
+      - traefik.http.routers.guardioes-guriri-websecure.service=guardioes-guriri-web
+      - traefik.http.services.guardioes-guriri-web.loadbalancer.server.port=80
+
+networks:
+  guriri-internal:
+    driver: bridge
+  dokploy-network:
+    external: true

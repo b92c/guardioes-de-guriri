@@ -60,12 +60,63 @@ class DataStore {
     }
 
     try {
-      const pool = new Pool({ connectionString: dbUrl, connectionTimeoutMillis: 2500 });
+      const pool = new Pool({ connectionString: dbUrl, ssl: false, connectionTimeoutMillis: 4000 });
       await pool.query('SELECT 1');
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS users (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          email TEXT UNIQUE NOT NULL,
+          password_hash TEXT NOT NULL,
+          guardian_consent BOOLEAN NOT NULL DEFAULT FALSE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS player_characters (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id UUID UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          hero_choice TEXT NOT NULL CHECK (hero_choice IN ('noah', 'isis')),
+          display_name TEXT NOT NULL,
+          level INT NOT NULL DEFAULT 1,
+          xp INT NOT NULL DEFAULT 0,
+          backpack_capacity INT NOT NULL DEFAULT 10
+        );
+        CREATE TABLE IF NOT EXISTS save_slots (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id UUID UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          last_area TEXT NOT NULL DEFAULT 'Base do Projeto TAMAR',
+          save_point_type TEXT NOT NULL DEFAULT 'TAMAR' CHECK (save_point_type IN ('TAMAR', 'Ninho')),
+          pos_x INT NOT NULL DEFAULT 616,
+          pos_y INT NOT NULL DEFAULT 480,
+          world_state JSONB NOT NULL DEFAULT '{}'::jsonb,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS mural_reads (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          mural_id TEXT NOT NULL,
+          quiz_completed BOOLEAN NOT NULL DEFAULT FALSE,
+          read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (user_id, mural_id)
+        );
+        CREATE TABLE IF NOT EXISTS quest_progress (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          quest_id TEXT NOT NULL,
+          completed BOOLEAN NOT NULL DEFAULT FALSE,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (user_id, quest_id)
+        );
+        CREATE TABLE IF NOT EXISTS cleanup_stats (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          trash_type TEXT NOT NULL,
+          total_collected INT NOT NULL DEFAULT 0,
+          UNIQUE (user_id, trash_type)
+        );
+      `);
 
       const redisClient = new Redis(redisUrl, {
-        connectTimeout: 2500,
-        maxRetriesPerRequest: 1,
+        connectTimeout: 4000,
+        maxRetriesPerRequest: 2,
         lazyConnect: true,
       });
       await redisClient.connect();
@@ -218,7 +269,7 @@ class DataStore {
       this.memSessions.set(token, userId);
       return token;
     }
-    await this.redis.set(`session:${token}`, userId, 'EX', 60 * 60 * 24 * 7);
+    await this.redis.set(`guriri:session:${token}`, userId, 'EX', 60 * 60 * 24 * 7);
     return token;
   }
 
@@ -227,7 +278,7 @@ class DataStore {
     if (this.usingMemory || !this.redis) {
       return this.memSessions.get(token) ?? null;
     }
-    return this.redis.get(`session:${token}`);
+    return this.redis.get(`guriri:session:${token}`);
   }
 
   async deleteSession(token: string): Promise<void> {
@@ -236,7 +287,7 @@ class DataStore {
       this.memSessions.delete(token);
       return;
     }
-    await this.redis.del(`session:${token}`);
+    await this.redis.del(`guriri:session:${token}`);
   }
 
   async getSave(userId: string): Promise<SavePayload | null> {
@@ -282,7 +333,7 @@ class DataStore {
     );
 
     if (this.redis) {
-      await this.redis.zadd('ranking:cleanup:weekly', totalCleaned, normalized.displayName);
+      await this.redis.zadd('guriri:ranking:cleanup:weekly', totalCleaned, normalized.displayName);
     }
 
     return normalized;
