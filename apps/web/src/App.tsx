@@ -23,20 +23,10 @@ export function App() {
       .finally(() => setCheckingSession(false));
   }, [setAuth]);
 
-  if (checkingSession) {
-    return (
-      <main className="auth-wrapper">
-        <div className="stardew-panel" style={{ padding: '1.5rem', fontWeight: 700 }}>
-          Carregando Guardiões de Guriri...
-        </div>
-      </main>
-    );
-  }
-
   return (
     <div className={largeText ? 'large-text' : ''} style={{ width: '100%', height: '100%' }}>
       {!user ? (
-        <AuthScreen />
+        <AuthScreen checkingSession={checkingSession} />
       ) : (
         <main className="game-shell">
           <PhaserGame />
