@@ -19,6 +19,12 @@ export class BootScene extends Phaser.Scene {
     // Existing crisp transparent props/entities/NPCs
     this.load.spritesheet('entities_16', '/assets/entities_16x16.png', { frameWidth: 16, frameHeight: 16 });
     this.load.spritesheet('npcs_16x32', '/assets/npcs_16x32.png', { frameWidth: 16, frameHeight: 32 });
+
+    // Deterministic water masks (used by dev F2 inspector in Etapa 0 and water layers in Etapa 2)
+    for (const z of ['norte', 'centro', 'sul', 'barra_nova'] as const) {
+      this.load.image(`mask_${z}_sea`, `/assets/anim/masks/mask_${z}_sea.png`);
+      this.load.image(`mask_${z}_river`, `/assets/anim/masks/mask_${z}_river.png`);
+    }
   }
 
   create() {

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from './services/api';
 import { useGameStore } from './store/gameStore';
 import { AuthScreen } from './components/AuthScreen';
+import { AnimPreview } from './components/AnimPreview';
 import { PhaserGame } from './game/PhaserGame';
 import { HudOverlay } from './components/HudOverlay';
 import { MuralDialog } from './components/MuralDialog';
@@ -9,7 +10,7 @@ import { DiaryDialog } from './components/DiaryDialog';
 import { MapDialog } from './components/MapDialog';
 import { DialogueBox } from './components/DialogueBox';
 
-export function App() {
+function MainApp() {
   const user = useGameStore((s) => s.user);
   const largeText = useGameStore((s) => s.largeText);
   const setAuth = useGameStore((s) => s.setAuth);
@@ -39,4 +40,16 @@ export function App() {
       )}
     </div>
   );
+}
+
+export function App() {
+  const isAnimPreview =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('preview') === 'anim';
+
+  if (isAnimPreview) {
+    return <AnimPreview />;
+  }
+
+  return <MainApp />;
 }

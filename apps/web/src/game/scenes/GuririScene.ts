@@ -41,6 +41,24 @@ export class GuririScene extends Phaser.Scene {
   private collectedKeys = new Set<string>();
   private villainSprite?: Phaser.GameObjects.Sprite;
 
+  // Dev-only F2 placement & water-mask overlay tool state
+  private devToolActive = false;
+  private devSpeciesIdx = 0;
+  private devSize: 'p' | 'g' = 'g';
+  private devFlip = false;
+  private devSeaMaskOverlay?: Phaser.GameObjects.Image;
+  private devRiverMaskOverlay?: Phaser.GameObjects.Image;
+  private devHudText?: Phaser.GameObjects.Text;
+  private devPlacements: Array<{
+    zone: ZoneId;
+    species: string;
+    size: 'p' | 'g';
+    x: number;
+    baseY: number;
+    canopyOffsetY?: number;
+    flip?: boolean;
+  }> = [];
+
   constructor() {
     super({ key: 'GuririScene' });
   }
@@ -106,6 +124,143 @@ export class GuririScene extends Phaser.Scene {
 
     // Load initial zone
     this.loadZone(store.activeZone);
+
+    if (import.meta.env.DEV) {
+      this.setupDevPlacementTool();
+    }
+  }
+
+  private setupDevPlacementTool() {
+    const speciesList = ['coqueiro', 'coqueirinho', 'mangue', 'copa_redonda', 'casuarina'] as const;
+
+    this.devHudText = this.add
+      .text(12, 64, '', {
+        fontFamily: 'monospace',
+        fontSize: '12px',
+        color: '#edf6f9',
+        backgroundColor: 'rgba(17, 24, 36, 0.86)',
+        padding: { x: 8, y: 6 },
+      })
+      .setScrollFactor(0)
+      .setDepth(3000)
+      .setVisible(false);
+
+    const refreshHud = (lastLine?: string) => {
+      if (!this.devHudText) return;
+      const sp = speciesList[this.devSpeciesIdx];
+      const latest = this.devPlacements[this.devPlacements.length - 1];
+      const latestInfo = latest
+        ? JSON.stringify({
+            species: latest.species,
+            size: latest.size,
+            x: latest.x,
+            baseY: latest.baseY,
+            ...(latest.canopyOffsetY !== undefined ? { canopyOffsetY: latest.canopyOffsetY } : {}),
+            ...(latest.flip ? { flip: true } : {}),
+          })
+        : '(clique para marcar base; Shift+clique para canopyOffsetY)';
+      this.devHudText.setText(
+        [
+          `[F2 DEV] Zona: ${this.currentZoneId} | [1-5] ${sp} | [P/G] ${this.devSize} | [F] flip=${this.devFlip}`,
+          `Último: ${lastLine ?? latestInfo} (total: ${this.devPlacements.length})`,
+        ].join('\n'),
+      );
+    };
+
+    this.input.keyboard?.on('keydown', (ev: KeyboardEvent) => {
+      if (ev.code === 'F2') {
+        this.devToolActive = !this.devToolActive;
+        this.syncDevMaskOverlays();
+        this.devHudText?.setVisible(this.devToolActive);
+        refreshHud();
+        return;
+      }
+      if (!this.devToolActive) return;
+      if (ev.key >= '1' && ev.key <= '5') {
+        this.devSpeciesIdx = Number(ev.key) - 1;
+        refreshHud();
+      } else if (ev.key === 'p' || ev.key === 'P') {
+        this.devSize = 'p';
+        refreshHud();
+      } else if (ev.key === 'g' || ev.key === 'G') {
+        this.devSize = 'g';
+        refreshHud();
+      } else if (ev.key === 'f' || ev.key === 'F') {
+        this.devFlip = !this.devFlip;
+        refreshHud();
+      }
+    });
+
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (!this.devToolActive) return;
+      const wx = Math.round(pointer.worldX);
+      const wy = Math.round(pointer.worldY);
+      const species = speciesList[this.devSpeciesIdx];
+
+      if (pointer.event.shiftKey && this.devPlacements.length > 0) {
+        const last = this.devPlacements[this.devPlacements.length - 1];
+        last.canopyOffsetY = Math.max(0, last.baseY - wy);
+        const out = {
+          species: last.species,
+          size: last.size,
+          x: last.x,
+          baseY: last.baseY,
+          canopyOffsetY: last.canopyOffsetY,
+          ...(last.flip ? { flip: true } : {}),
+        };
+        console.log(`[F2 canopyOffsetY:${last.zone}]`, JSON.stringify(out));
+        refreshHud(JSON.stringify(out));
+        return;
+      }
+
+      const entry = {
+        zone: this.currentZoneId,
+        species,
+        size: this.devSize,
+        x: wx,
+        baseY: wy,
+        ...(this.devFlip ? { flip: true } : {}),
+      };
+      this.devPlacements.push(entry);
+      const out = {
+        species: entry.species,
+        size: entry.size,
+        x: entry.x,
+        baseY: entry.baseY,
+        ...(entry.flip ? { flip: true } : {}),
+      };
+      console.log(`[F2 placement:${this.currentZoneId}]`, JSON.stringify(out));
+      refreshHud(JSON.stringify(out));
+    });
+  }
+
+  private syncDevMaskOverlays() {
+    this.devSeaMaskOverlay?.destroy();
+    this.devSeaMaskOverlay = undefined;
+    this.devRiverMaskOverlay?.destroy();
+    this.devRiverMaskOverlay = undefined;
+
+    if (!import.meta.env.DEV || !this.devToolActive) return;
+
+    const seaKey = `mask_${this.currentZoneId}_sea`;
+    if (this.textures.exists(seaKey)) {
+      this.devSeaMaskOverlay = this.add
+        .image(0, 0, seaKey)
+        .setOrigin(0, 0)
+        .setTint(0x00e5ff)
+        .setAlpha(0.38)
+        .setDepth(1900);
+    }
+
+    const riverKey = `mask_${this.currentZoneId}_river`;
+    if (this.textures.exists(riverKey)) {
+      this.devRiverMaskOverlay = this.add
+        .image(0, 0, riverKey)
+        .setOrigin(0, 0)
+        .setTint(0xffab00)
+        .setAlpha(0.38)
+        .setDepth(1901);
+    }
   }
 
   private loadZone(zoneId: ZoneId, spawnX?: number, spawnY?: number) {
@@ -124,6 +279,10 @@ export class GuririScene extends Phaser.Scene {
     // 1. Illustrated HD zone background (exact match to Mapa Conceitual v5)
     const bg = this.add.image(0, 0, zone.textureKey).setOrigin(0, 0).setDepth(0);
     this.zoneGroup.add(bg);
+
+    if (import.meta.env.DEV) {
+      this.syncDevMaskOverlays();
+    }
 
     // 2. Invisible calibrated colliders
     for (const c of zone.colliders) {

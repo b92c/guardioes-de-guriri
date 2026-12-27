@@ -7,11 +7,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ASSETS_DIR = path.resolve(__dirname, '../public/assets');
 
 const EXPECTED_ASSETS = [
-  // Heroes & Portraits (M2)
+  // Heroes & Portraits (M2 + HD v2)
   { relPath: 'noah.png', width: 64, height: 384, frameW: 16, frameH: 32, kind: 'sprite', group: 'heroes' },
   { relPath: 'isis.png', width: 64, height: 384, frameW: 16, frameH: 32, kind: 'sprite', group: 'heroes' },
-  { relPath: 'noah_portrait.png', width: 64, height: 64, frameW: 64, frameH: 64, kind: 'portrait', group: 'heroes' },
-  { relPath: 'isis_portrait.png', width: 64, height: 64, frameW: 64, frameH: 64, kind: 'portrait', group: 'heroes' },
+  { relPath: 'noah_hd.png', width: 256, height: 320, frameW: 64, frameH: 80, kind: 'hd', group: 'heroes' },
+  { relPath: 'isis_hd.png', width: 256, height: 320, frameW: 64, frameH: 80, kind: 'hd', group: 'heroes' },
+  { relPath: 'noah_portrait.png', width: 128, height: 128, frameW: 128, frameH: 128, kind: 'hd', group: 'heroes' },
+  { relPath: 'isis_portrait.png', width: 128, height: 128, frameW: 128, frameH: 128, kind: 'hd', group: 'heroes' },
 
   // Terrain, Vegetation, Props, Fauna & NPCs (M3)
   { relPath: 'tileset_guriri.png', width: 256, height: 128, frameW: 16, frameH: 16, kind: 'tileset', group: 'terrain' },
@@ -224,7 +226,9 @@ export function verifyAssets(assetsDir = DEFAULT_ASSETS_DIR, options = {}) {
       );
     }
 
-    checkPaletteCompliance(canvas, spec.relPath, errors);
+    if (spec.kind !== 'hd') {
+      checkPaletteCompliance(canvas, spec.relPath, errors);
+    }
 
     if (spec.kind === 'sprite') {
       checkSpriteFrames(canvas, spec, errors);
@@ -241,10 +245,11 @@ export function verifyAssets(assetsDir = DEFAULT_ASSETS_DIR, options = {}) {
     });
   }
 
-  // 3. Check any extra PNGs in assetsDir on disk against the palette as well
+  // 3. Check any extra PNGs in assetsDir on disk against the palette as well (excluding anim/*)
   const expectedSet = new Set(EXPECTED_ASSETS.map((a) => a.relPath));
   for (const rel of listPngsRecursive(assetsDir)) {
     if (rel === 'entities_guriri.png') continue;
+    if (rel.startsWith('anim/')) continue;
     if (!expectedSet.has(rel)) {
       const canvas = readPng(path.join(assetsDir, rel));
       checkPaletteCompliance(canvas, rel, errors);
@@ -254,27 +259,336 @@ export function verifyAssets(assetsDir = DEFAULT_ASSETS_DIR, options = {}) {
   return { ok: errors.length === 0, checked, errors };
 }
 
+function isMagentaPixel(r, g, b, a) {
+  if (a === 0) return false;
+  return (r === 255 && g === 0 && b === 255) || (r > 180 && b > 180 && g < 110);
+}
+
+function checkNoMagenta(canvas, relPath, errors) {
+  let count = 0;
+  for (let i = 0; i < canvas.width * canvas.height; i++) {
+    const idx = i * 4;
+    if (isMagentaPixel(canvas.data[idx], canvas.data[idx + 1], canvas.data[idx + 2], canvas.data[idx + 3])) {
+      count++;
+    }
+  }
+  if (count > 0) {
+    errors.push(`${relPath}: found ${count} residual magenta chroma-key pixel(s)`);
+  }
+}
+
+export function verifyAnimAssets(assetsDir = DEFAULT_ASSETS_DIR, options = {}) {
+  const { stage = 4 } = options;
+  const errors = [];
+  const checked = [];
+
+  const checkSimpleAnimSheet = (relPath, expectedW, expectedH, frameW, frameH, opts = {}) => {
+    const { requireNonEmptyFrames = true } = opts;
+    const fullPath = path.join(assetsDir, relPath);
+    if (!fs.existsSync(fullPath)) {
+      errors.push(`Missing required anim asset: ${relPath}`);
+      return null;
+    }
+    const canvas = readPng(fullPath);
+    if (canvas.width !== expectedW || canvas.height !== expectedH) {
+      errors.push(`${relPath}: expected ${expectedW}x${expectedH}, got ${canvas.width}x${canvas.height}`);
+    }
+    if (canvas.width % frameW !== 0 || canvas.height % frameH !== 0) {
+      errors.push(`${relPath}: dimensions ${canvas.width}x${canvas.height} not divisible by ${frameW}x${frameH}`);
+    }
+    checkNoMagenta(canvas, relPath, errors);
+
+    if (requireNonEmptyFrames) {
+      const cols = Math.floor(canvas.width / frameW);
+      const rows = Math.floor(canvas.height / frameH);
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          let nonZero = 0;
+          for (let py = 0; py < frameH; py++) {
+            for (let px = 0; px < frameW; px++) {
+              if (canvas.getPx(c * frameW + px, r * frameH + py)[3] > 0) nonZero++;
+            }
+          }
+          if (nonZero === 0) {
+            errors.push(`${relPath} frame (${c},${r}): empty frame (0 non-transparent pixels)`);
+          }
+        }
+      }
+    }
+
+    checked.push({
+      relPath,
+      width: canvas.width,
+      height: canvas.height,
+      kind: 'anim',
+      frames: Math.floor(canvas.width / frameW) * Math.floor(canvas.height / frameH),
+    });
+    return canvas;
+  };
+
+  // Stage 0+: Water Masks (8 files: 4 zones x {sea, river})
+  if (stage >= 0) {
+    const zones = ['norte', 'centro', 'sul', 'barra_nova'];
+    for (const z of zones) {
+      for (const kind of ['sea', 'river']) {
+        const relPath = `anim/masks/mask_${z}_${kind}.png`;
+        const fullPath = path.join(assetsDir, relPath);
+        if (!fs.existsSync(fullPath)) {
+          errors.push(`Missing required mask: ${relPath}`);
+          continue;
+        }
+        const canvas = readPng(fullPath);
+        if (canvas.width !== 1344 || canvas.height !== 756) {
+          errors.push(`${relPath}: expected 1344x756, got ${canvas.width}x${canvas.height}`);
+        }
+        let opaqueCount = 0;
+        let badAlphaCount = 0;
+        let badColorCount = 0;
+        const total = canvas.width * canvas.height;
+        for (let i = 0; i < total; i++) {
+          const idx = i * 4;
+          const r = canvas.data[idx];
+          const g = canvas.data[idx + 1];
+          const b = canvas.data[idx + 2];
+          const a = canvas.data[idx + 3];
+          if (a === 255) {
+            opaqueCount++;
+            if (r !== 255 || g !== 255 || b !== 255) badColorCount++;
+          } else if (a === 0) {
+            if (r !== 0 || g !== 0 || b !== 0) badColorCount++;
+          } else {
+            badAlphaCount++;
+          }
+        }
+        if (badAlphaCount > 0) {
+          errors.push(`${relPath}: found ${badAlphaCount} pixel(s) with non-binary alpha (expected 0 or 255)`);
+        }
+        if (badColorCount > 0) {
+          errors.push(`${relPath}: found ${badColorCount} pixel(s) violating [255,255,255,255] / [0,0,0,0] encoding`);
+        }
+        if (opaqueCount === 0) {
+          errors.push(`${relPath}: empty water mask (0 opaque pixels)`);
+        }
+        if (opaqueCount >= total * 0.9) {
+          errors.push(`${relPath}: mask covers >= 90% of zone (${opaqueCount}/${total}), likely missing alpha=0 background`);
+        }
+        checked.push({
+          relPath,
+          width: canvas.width,
+          height: canvas.height,
+          kind: 'mask',
+          frames: 1,
+        });
+      }
+    }
+  }
+
+  // Stage 1+: Heroes (noah_anim.png, isis_anim.png)
+  if (stage >= 1) {
+    for (const hero of ['noah', 'isis']) {
+      const relPath = `anim/${hero}_anim.png`;
+      const canvas = checkSimpleAnimSheet(relPath, 384, 640, 64, 80, { requireNonEmptyFrames: false });
+      if (!canvas) continue;
+
+      const paletteColors = new Set();
+      const footYs = [];
+
+      for (let row = 0; row < 8; row++) {
+        const isIdle = row >= 4;
+        for (let col = 0; col < 6; col++) {
+          const fx = col * 64;
+          const fy = row * 80;
+          const isPadding = isIdle && col >= 4;
+
+          let nonTransparent = 0;
+          let opaque = 0;
+          let perimeterAlpha0 = 0;
+          let cornerAlpha0 = 0;
+          let maxY = -1;
+
+          for (const [cx, cy] of [
+            [fx, fy],
+            [fx + 63, fy],
+            [fx, fy + 79],
+            [fx + 63, fy + 79],
+          ]) {
+            if (canvas.getPx(cx, cy)[3] === 0) cornerAlpha0++;
+          }
+
+          for (let py = 0; py < 80; py++) {
+            for (let px = 0; px < 64; px++) {
+              const [r, g, b, a] = canvas.getPx(fx + px, fy + py);
+              const isEdge = px === 0 || py === 0 || px === 63 || py === 79;
+              if (isEdge && a === 0) perimeterAlpha0++;
+              if (a > 0) {
+                nonTransparent++;
+                paletteColors.add(rgbaToHex(r, g, b));
+                if (py > maxY) maxY = py;
+              }
+              if (a >= 200) opaque++;
+            }
+          }
+
+          if (isPadding) {
+            if (nonTransparent > 0) {
+              errors.push(`${relPath} idle padding (${col},${row}): expected 0 non-transparent pixels, got ${nonTransparent}`);
+            }
+            continue;
+          }
+
+          if (opaque === 0) {
+            errors.push(`${relPath} frame (${col},${row}): empty hero frame`);
+          } else {
+            footYs.push(maxY);
+            if (maxY < 75 || maxY > 77) {
+              errors.push(`${relPath} frame (${col},${row}): foot maxY=${maxY} outside expected 75..77`);
+            }
+          }
+          if (perimeterAlpha0 === 0 || cornerAlpha0 < 4) {
+            errors.push(`${relPath} frame (${col},${row}): lacks transparent perimeter/corners`);
+          }
+        }
+      }
+
+      if (footYs.length > 0) {
+        const minFoot = Math.min(...footYs);
+        const maxFoot = Math.max(...footYs);
+        if (maxFoot - minFoot > 1) {
+          errors.push(`${relPath}: foot baseline variance ${maxFoot - minFoot}px > 1px (${minFoot}..${maxFoot})`);
+        }
+      }
+      if (paletteColors.size > 32) {
+        errors.push(`${relPath}: ${paletteColors.size} distinct opaque colors exceeds 32-color hero lock`);
+      }
+    }
+  }
+
+  // Stage 2+: Water sheets
+  if (stage >= 2) {
+    checkSimpleAnimSheet('anim/sea_overlay.png', 1024, 128, 128, 128);
+    checkSimpleAnimSheet('anim/river_overlay.png', 1024, 128, 128, 128);
+    checkSimpleAnimSheet('anim/shore_foam.png', 1536, 48, 256, 48);
+    checkSimpleAnimSheet('anim/water_glint.png', 32, 8, 8, 8);
+  }
+
+  // Stage 3+: Foliage atlas + Air sheets
+  if (stage >= 3) {
+    const foliagePngPath = path.join(assetsDir, 'anim/foliage.png');
+    const foliageJsonPath = path.join(assetsDir, 'anim/foliage.json');
+    if (!fs.existsSync(foliagePngPath)) {
+      errors.push('Missing required anim asset: anim/foliage.png');
+    }
+    if (!fs.existsSync(foliageJsonPath)) {
+      errors.push('Missing required anim asset: anim/foliage.json');
+    }
+    if (fs.existsSync(foliagePngPath) && fs.existsSync(foliageJsonPath)) {
+      const atlas = readPng(foliagePngPath);
+      checkNoMagenta(atlas, 'anim/foliage.png', errors);
+      let json;
+      try {
+        json = JSON.parse(fs.readFileSync(foliageJsonPath, 'utf8'));
+      } catch (e) {
+        errors.push(`anim/foliage.json: invalid JSON (${e.message})`);
+        json = null;
+      }
+      if (json) {
+        const framesObj = json.frames ?? {};
+        const speciesList = ['coqueiro', 'coqueirinho', 'mangue', 'copa_redonda', 'casuarina'];
+        let frameCount = 0;
+        for (const sp of speciesList) {
+          for (const sz of ['p', 'g']) {
+            for (let i = 0; i < 4; i++) {
+              const key = `${sp}_${sz}_${i}`;
+              const entry = framesObj[key];
+              if (!entry || !entry.frame) {
+                errors.push(`anim/foliage.json: missing frame key "${key}"`);
+                continue;
+              }
+              const { x, y, w, h } = entry.frame;
+              if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > atlas.width || y + h > atlas.height) {
+                errors.push(`anim/foliage.json "${key}": frame rect (${x},${y},${w},${h}) out of atlas bounds ${atlas.width}x${atlas.height}`);
+                continue;
+              }
+              let nonZero = 0;
+              let edgeAlpha0 = 0;
+              for (let py = 0; py < h; py++) {
+                for (let px = 0; px < w; px++) {
+                  const a = atlas.getPx(x + px, y + py)[3];
+                  if (a > 0) nonZero++;
+                  if ((px === 0 || py === 0 || px === w - 1 || py === h - 1) && a === 0) edgeAlpha0++;
+                }
+              }
+              if (nonZero === 0) {
+                errors.push(`anim/foliage.png "${key}": empty frame`);
+              }
+              if (edgeAlpha0 === 0) {
+                errors.push(`anim/foliage.png "${key}": lacks transparent exterior pixels`);
+              }
+              frameCount++;
+            }
+          }
+        }
+        checked.push({
+          relPath: 'anim/foliage.png',
+          width: atlas.width,
+          height: atlas.height,
+          kind: 'atlas',
+          frames: frameCount,
+        });
+      }
+    }
+
+    checkSimpleAnimSheet('anim/cloud_shadows.png', 512, 512, 512, 512);
+    checkSimpleAnimSheet('anim/wind_leaf.png', 32, 8, 8, 8);
+    checkSimpleAnimSheet('anim/sand_puff.png', 32, 8, 8, 8);
+  }
+
+  return { ok: errors.length === 0, checked, errors };
+}
+
+function parseAnimStage(argv) {
+  const idx = argv.indexOf('--anim-stage');
+  if (idx !== -1) {
+    const raw = argv[idx + 1];
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 4) {
+      console.error(`Invalid --anim-stage value: ${raw ?? '(missing)'}. Expected 0|1|2|3|4.`);
+      process.exit(1);
+    }
+    return parsed;
+  }
+  if (argv.includes('--anim')) return 4;
+  // Default full verification in Etapa 4 validates legacy + all anim stages
+  return 4;
+}
+
 const isMain =
   process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMain) {
-  const args = new Set(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const args = new Set(argv);
   const partial = args.has('--partial');
   const allowMissingGroups = partial ? new Set(['terrain', 'props']) : new Set();
+  const animStage = parseAnimStage(argv);
 
-  const result = verifyAssets(DEFAULT_ASSETS_DIR, { allowMissingGroups });
-  if (!result.ok) {
-    console.error(`Asset verification FAILED (${result.errors.length} error(s)):`);
-    for (const err of result.errors) {
+  const legacyResult = verifyAssets(DEFAULT_ASSETS_DIR, { allowMissingGroups });
+  const animResult = verifyAnimAssets(DEFAULT_ASSETS_DIR, { stage: animStage });
+  const errors = [...legacyResult.errors, ...animResult.errors];
+  const checked = [...legacyResult.checked, ...animResult.checked];
+
+  if (errors.length > 0) {
+    console.error(`Asset verification FAILED (${errors.length} error(s)):`);
+    for (const err of errors) {
       console.error(`  - ${err}`);
     }
     process.exit(1);
   }
 
   console.log(
-    `Asset verification PASSED (${result.checked.length} asset(s) verified${partial ? ' [partial mode]' : ''}).`,
+    `Asset verification PASSED (${checked.length} asset(s) verified, anim-stage=${animStage}${partial ? ' [partial mode]' : ''}).`,
   );
-  for (const item of result.checked) {
+  for (const item of checked) {
     console.log(
       `  [OK] ${item.relPath} (${item.width}x${item.height}, ${item.frames} frame(s), ${item.kind})`,
     );
