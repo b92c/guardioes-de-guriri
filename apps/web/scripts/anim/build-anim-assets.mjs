@@ -433,6 +433,228 @@ function buildHeroes(required, targetHero = null) {
   }
 }
 
+function unmixMagentaCool(img, bgTolerance = 70) {
+  const out = removeBackgroundFloodFill(img, {
+    bgColor: [255, 0, 255],
+    tolerance: bgTolerance,
+    removeInterior: true,
+  });
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+  for (let p = 0; p < out.width * out.height; p++) {
+    const i = p * 4;
+    if (out.data[i + 3] === 0) continue;
+    let r = out.data[i];
+    let g = out.data[i + 1];
+    let b = out.data[i + 2];
+
+    if (g < 55 && r > 125 && b > 125) {
+      out.data[i + 3] = 0;
+      continue;
+    }
+
+    if (r > g + 6 && b > g + 6) {
+      const oneMinusA = clamp((r - g) / 255, 0, 0.92);
+      const a = 1 - oneMinusA;
+      if (a < 0.24 || g < 60) {
+        out.data[i + 3] = 0;
+        continue;
+      }
+      r = clamp(Math.round((r - 255 * oneMinusA) / a), 0, 255);
+      g = clamp(Math.round(g / a), 0, 255);
+      b = clamp(Math.round((b - 255 * oneMinusA) / a), 0, 255);
+      if (r > g + 4) r = g;
+      if (b > g + 22) b = clamp(g + 16, 0, 255);
+      out.data[i] = r;
+      out.data[i + 1] = g;
+      out.data[i + 2] = b;
+      out.data[i + 3] = Math.round(a * 255);
+    }
+  }
+  return out;
+}
+
+function unmixMagentaWarm(img, bgTolerance = 75) {
+  const out = removeBackgroundFloodFill(img, {
+    bgColor: [255, 0, 255],
+    tolerance: bgTolerance,
+    removeInterior: true,
+  });
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+  for (let p = 0; p < out.width * out.height; p++) {
+    const i = p * 4;
+    if (out.data[i + 3] === 0) continue;
+    let r = out.data[i];
+    let g = out.data[i + 1];
+    let b = out.data[i + 2];
+
+    if (g < 55 && b > g + 25 && r > 115) {
+      out.data[i + 3] = 0;
+      continue;
+    }
+
+    if (b > g * 0.82) {
+      const oneMinusA = clamp((b - 0.78 * g) / 255, 0, 0.92);
+      const a = 1 - oneMinusA;
+      if (a < 0.28 || (g < 75 && b > g + 30)) {
+        out.data[i + 3] = 0;
+        continue;
+      }
+      r = clamp(Math.round((r - 255 * oneMinusA) / a), 0, 255);
+      g = clamp(Math.round(g / a), 0, 255);
+      b = clamp(Math.round((b - 255 * oneMinusA) / a), 0, 255);
+      if (b > g) b = Math.round(g * 0.88);
+      if (r < g) r = clamp(Math.round(g * 1.15), 0, 255);
+      out.data[i] = r;
+      out.data[i + 1] = g;
+      out.data[i + 2] = b;
+      out.data[i + 3] = Math.round(a * 255);
+    }
+  }
+  return out;
+}
+
+function downsampleAreaAlpha(img, targetW, targetH, opts = {}) {
+  const { alphaGain = 1.0, alphaCutoff = 28 } = opts;
+  if (img.width === targetW && img.height === targetH) return img;
+  const out = createImage(targetW, targetH);
+  const scaleX = img.width / targetW;
+  const scaleY = img.height / targetH;
+
+  for (let oy = 0; oy < targetH; oy++) {
+    const sy0 = oy * scaleY;
+    const sy1 = (oy + 1) * scaleY;
+    const iy0 = Math.floor(sy0);
+    const iy1 = Math.min(img.height - 1, Math.floor(sy1 - 1e-6));
+
+    for (let ox = 0; ox < targetW; ox++) {
+      const sx0 = ox * scaleX;
+      const sx1 = (ox + 1) * scaleX;
+      const ix0 = Math.floor(sx0);
+      const ix1 = Math.min(img.width - 1, Math.floor(sx1 - 1e-6));
+
+      let areaSum = 0;
+      let alphaSum = 0;
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+
+      for (let sy = iy0; sy <= iy1; sy++) {
+        const wy = Math.min(sy1, sy + 1) - Math.max(sy0, sy);
+        if (wy <= 0) continue;
+        for (let sx = ix0; sx <= ix1; sx++) {
+          const wx = Math.min(sx1, sx + 1) - Math.max(sx0, sx);
+          if (wx <= 0) continue;
+          const w = wx * wy;
+          const si = (sy * img.width + sx) * 4;
+          const a = img.data[si + 3];
+          areaSum += w;
+          if (a > 0) {
+            const wa = w * a;
+            alphaSum += wa;
+            rSum += wa * img.data[si];
+            gSum += wa * img.data[si + 1];
+            bSum += wa * img.data[si + 2];
+          }
+        }
+      }
+
+      if (alphaSum <= 0 || areaSum <= 0) continue;
+      const avgA = Math.min(255, Math.round((alphaSum / areaSum) * alphaGain));
+      if (avgA < alphaCutoff) continue;
+
+      const di = (oy * targetW + ox) * 4;
+      out.data[di] = Math.min(255, Math.round(rSum / alphaSum));
+      out.data[di + 1] = Math.min(255, Math.round(gSum / alphaSum));
+      out.data[di + 2] = Math.min(255, Math.round(bSum / alphaSum));
+      out.data[di + 3] = avgA;
+    }
+  }
+  return out;
+}
+
+function crossFadeSeamPremul(tile, band = 5) {
+  const { width: w, height: h, data } = tile;
+  const hx = Math.floor(w / 2);
+  const hy = Math.floor(h / 2);
+
+  // Shift half toroidally so seams sit at x = hx and y = hy
+  const shift = (src) => {
+    const dst = createImage(w, h);
+    for (let y = 0; y < h; y++) {
+      const sy = (y + hy) % h;
+      for (let x = 0; x < w; x++) {
+        const sx = (x + hx) % w;
+        const si = (sy * w + sx) * 4;
+        const di = (y * w + x) * 4;
+        dst.data[di] = src.data[si];
+        dst.data[di + 1] = src.data[si + 1];
+        dst.data[di + 2] = src.data[si + 2];
+        dst.data[di + 3] = src.data[si + 3];
+      }
+    }
+    return dst;
+  };
+
+  const blendPair = (arr, i1, i2, t) => {
+    const a1 = arr[i1 + 3];
+    const a2 = arr[i2 + 3];
+    const midA = (a1 + a2) * 0.5;
+    const blendAxis = (srcA, srcIdx) => {
+      const outA = srcA * (1 - t) + midA * t;
+      if (outA < 1) return [0, 0, 0, 0];
+      const w1 = a1 * (1 - t + t * 0.5);
+      const w2 = a2 * (t * 0.5);
+      // Use premultiplied weighting from both sides when srcIdx is i1, symmetric for i2
+      const selfW = srcIdx === i1 ? a1 * (1 - t * 0.5) : a2 * (1 - t * 0.5);
+      const otherIdx = srcIdx === i1 ? i2 : i1;
+      const otherA = srcIdx === i1 ? a2 : a1;
+      const otherW = otherA * (t * 0.5);
+      const wSum = selfW + otherW;
+      if (wSum <= 0) return [0, 0, 0, 0];
+      return [
+        Math.round((arr[srcIdx] * selfW + arr[otherIdx] * otherW) / wSum),
+        Math.round((arr[srcIdx + 1] * selfW + arr[otherIdx + 1] * otherW) / wSum),
+        Math.round((arr[srcIdx + 2] * selfW + arr[otherIdx + 2] * otherW) / wSum),
+        Math.round(outA),
+      ];
+    };
+    return [blendAxis(a1, i1), blendAxis(a2, i2)];
+  };
+
+  const shifted = shift(tile);
+  const p1 = new Uint8Array(shifted.data);
+  for (let y = 0; y < h; y++) {
+    for (let d = 0; d < band; d++) {
+      const t = (d + 0.5) / band;
+      const lx = hx - band + d;
+      const rx = hx + band - 1 - d;
+      const li = (y * w + lx) * 4;
+      const ri = (y * w + rx) * 4;
+      const [nl, nr] = blendPair(shifted.data, li, ri, t);
+      p1.set(nl, li);
+      p1.set(nr, ri);
+    }
+  }
+
+  const p2 = new Uint8Array(p1);
+  for (let x = 0; x < w; x++) {
+    for (let d = 0; d < band; d++) {
+      const t = (d + 0.5) / band;
+      const ty = hy - band + d;
+      const by = hy + band - 1 - d;
+      const ti = (ty * w + x) * 4;
+      const bi = (by * w + x) * 4;
+      const [nt, nb] = blendPair(p1, ti, bi, t);
+      p2.set(nt, ti);
+      p2.set(nb, bi);
+    }
+  }
+
+  return shift({ width: w, height: h, data: p2 });
+}
+
 function buildWater(required) {
   const waterDir = path.join(RAW_ANIM_DIR, 'water');
   const rawFiles = ['sea_overlay_raw.png', 'river_overlay_raw.png', 'shore_foam_raw.png', 'water_glint_raw.png'];
@@ -449,39 +671,106 @@ function buildWater(required) {
 
   fs.mkdirSync(OUT_ANIM_DIR, { recursive: true });
 
-  for (const name of ['sea_overlay', 'river_overlay']) {
-    const raw = loadImage(path.join(waterDir, `${name}_raw.png`));
-    const cleaned = cleanChromaKey(raw, { tolerance: 60 });
-    const out = cleaned.width === 1024 && cleaned.height === 128 ? cleaned : resizeNearest(cleaned, 1024, 128);
-    savePng(path.join(OUT_ANIM_DIR, `${name}.png`), out);
-    console.log(`[OK] Gerado ${name}.png (1024x128)`);
+  // 1. sea_overlay_raw.png: 1344x756 (4x2 grid of 336x378 cells) -> sea_overlay.png: 1024x128 (8x1 of 128x128)
+  {
+    const raw = loadImage(path.join(waterDir, 'sea_overlay_raw.png'));
+    const cols = 4;
+    const rows = 2;
+    const cellW = Math.floor(raw.width / cols);
+    const cellH = Math.floor(raw.height / rows);
+    const out = createImage(1024, 128);
+    let idx = 0;
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const cell = crop(raw, col * cellW, row * cellH, cellW, cellH);
+        const cleaned = unmixMagentaCool(cell, 70);
+        const down = downsampleAreaAlpha(cleaned, 128, 128, { alphaGain: 1.45, alphaCutoff: 28 });
+        const seamless = crossFadeSeamPremul(down, 5);
+        blit(out, seamless, idx * 128, 0);
+        idx++;
+      }
+    }
+    savePng(path.join(OUT_ANIM_DIR, 'sea_overlay.png'), out);
+    console.log('[OK] Gerado sea_overlay.png (1024x128, 8x1 de 128x128)');
   }
 
-  // shore_foam_raw.png: 256x288 (1x6 of 256x48) -> shore_foam.png: 1536x48 (6x1 of 256x48)
+  // 2. river_overlay_raw.png: 1344x756 (4x2 grid of 336x378 cells) -> river_overlay.png: 1024x128 (8x1 of 128x128)
+  {
+    const raw = loadImage(path.join(waterDir, 'river_overlay_raw.png'));
+    const cols = 4;
+    const rows = 2;
+    const cellW = Math.floor(raw.width / cols);
+    const cellH = Math.floor(raw.height / rows);
+    const out = createImage(1024, 128);
+    let idx = 0;
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const cell = crop(raw, col * cellW, row * cellH, cellW, cellH);
+        const cleaned = unmixMagentaWarm(cell, 75);
+        const down = downsampleAreaAlpha(cleaned, 128, 128, { alphaGain: 1.55, alphaCutoff: 26 });
+        const seamless = crossFadeSeamPremul(down, 5);
+        blit(out, seamless, idx * 128, 0);
+        idx++;
+      }
+    }
+    savePng(path.join(OUT_ANIM_DIR, 'river_overlay.png'), out);
+    console.log('[OK] Gerado river_overlay.png (1024x128, 8x1 de 128x128)');
+  }
+
+  // 3. shore_foam_raw.png: 1024x1024 (1x6 vertical strips) -> shore_foam.png: 1536x48 (6x1 of 256x48)
   {
     const raw = loadImage(path.join(waterDir, 'shore_foam_raw.png'));
-    const src = raw.width === 256 && raw.height === 288 ? raw : resizeNearest(raw, 256, 288);
     const repacked = createImage(1536, 48);
     for (let row = 0; row < 6; row++) {
-      const cell = cleanChromaKey(crop(src, 0, row * 48, 256, 48), { tolerance: 60 });
-      blit(repacked, cell, row * 256, 0);
+      const y0 = Math.round((row * raw.height) / 6);
+      const y1 = Math.round(((row + 1) * raw.height) / 6);
+      const cell = crop(raw, 0, y0, raw.width, y1 - y0);
+      const cleaned = unmixMagentaCool(cell, 70);
+      const down = downsampleAreaAlpha(cleaned, 256, 48, { alphaGain: 1.25, alphaCutoff: 28 });
+      blit(repacked, down, row * 256, 0);
     }
     savePng(path.join(OUT_ANIM_DIR, 'shore_foam.png'), repacked);
-    console.log('[OK] Gerado shore_foam.png (1536x48)');
+    console.log('[OK] Gerado shore_foam.png (1536x48, 6x1 de 256x48)');
   }
 
-  // water_glint_raw.png: 128x32 (4x1 of 32x32) -> water_glint.png: 32x8 (4x1 of 8x8)
+  // 4. water_glint_raw.png: 1344x756 (4x1 quadrants of 336x756) -> water_glint.png: 32x8 (4x1 of 8x8)
   {
     const raw = loadImage(path.join(waterDir, 'water_glint_raw.png'));
-    const src = raw.width === 128 && raw.height === 32 ? raw : resizeNearest(raw, 128, 32);
-    const out = createImage(32, 8);
+    const cellW = Math.floor(raw.width / 4);
+    const cellH = raw.height;
+    const cleanedCells = [];
+    const boundsList = [];
+    let maxSpan = 1;
+
     for (let col = 0; col < 4; col++) {
-      const cell = cleanChromaKey(crop(src, col * 32, 0, 32, 32), { tolerance: 60 });
-      const down = downsample4xDominant(cell, 4);
+      const cell = crop(raw, col * cellW, 0, cellW, cellH);
+      const cleaned = unmixMagentaCool(cell, 70);
+      cleanedCells.push(cleaned);
+      const b = getOpaqueBounds(cleaned, 32);
+      boundsList.push(b);
+      if (b) {
+        maxSpan = Math.max(maxSpan, b.w, b.h);
+      }
+    }
+
+    // Uniform square crop side across all 4 frames so largest sparkle fits within 8x8 with 1px transparent edges
+    const squareSide = Math.max(8, Math.ceil((maxSpan * 8) / 6.0));
+    const out = createImage(32, 8);
+
+    for (let col = 0; col < 4; col++) {
+      const cleaned = cleanedCells[col];
+      const b = boundsList[col];
+      if (!b) continue;
+      const cx = b.x + b.w / 2;
+      const cy = b.y + b.h / 2;
+      const sx = Math.max(0, Math.min(cleaned.width - squareSide, Math.round(cx - squareSide / 2)));
+      const sy = Math.max(0, Math.min(cleaned.height - squareSide, Math.round(cy - squareSide / 2)));
+      const sq = crop(cleaned, sx, sy, squareSide, squareSide);
+      const down = downsampleAreaAlpha(sq, 8, 8, { alphaGain: 1.45, alphaCutoff: 24 });
       blit(out, down, col * 8, 0);
     }
     savePng(path.join(OUT_ANIM_DIR, 'water_glint.png'), out);
-    console.log('[OK] Gerado water_glint.png (32x8)');
+    console.log('[OK] Gerado water_glint.png (32x8, 4x1 de 8x8)');
   }
 }
 

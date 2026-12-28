@@ -33,14 +33,38 @@ export class BootScene extends Phaser.Scene {
       this.load.image(`mask_${z}_sea`, `/assets/anim/masks/mask_${z}_sea.png`);
       this.load.image(`mask_${z}_river`, `/assets/anim/masks/mask_${z}_river.png`);
     }
+
+    // Animated water spritesheets (Etapa 2)
+    this.load.spritesheet('sea_overlay', '/assets/anim/sea_overlay.png', { frameWidth: 128, frameHeight: 128 });
+    this.load.spritesheet('river_overlay', '/assets/anim/river_overlay.png', { frameWidth: 128, frameHeight: 128 });
+    this.load.spritesheet('shore_foam', '/assets/anim/shore_foam.png', { frameWidth: 256, frameHeight: 48 });
+    this.load.spritesheet('water_glint', '/assets/anim/water_glint.png', { frameWidth: 8, frameHeight: 8 });
   }
 
   create() {
-    // Apply NEAREST filtering only on crisp pixel/animated hero textures (never global pixelArt: true)
-    for (const key of ['noah_anim', 'isis_anim'] as const) {
+    // Apply NEAREST filtering only on crisp pixel/animated hero & glint textures (never global pixelArt: true)
+    for (const key of ['noah_anim', 'isis_anim', 'water_glint'] as const) {
       if (this.textures.exists(key)) {
         this.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
       }
+    }
+
+    // Water animations (Etapa 2)
+    if (this.textures.exists('shore_foam') && !this.anims.exists('foam_loop')) {
+      this.anims.create({
+        key: 'foam_loop',
+        frames: this.anims.generateFrameNumbers('shore_foam', { start: 0, end: 5 }),
+        frameRate: 6,
+        repeat: -1,
+      });
+    }
+    if (this.textures.exists('water_glint') && !this.anims.exists('glint')) {
+      this.anims.create({
+        key: 'glint',
+        frames: this.anims.generateFrameNumbers('water_glint', { start: 0, end: 3 }),
+        frameRate: 10,
+        repeat: 0,
+      });
     }
 
     // Register hero animations from *_anim (fall back to *_hd only when *_anim is absent)

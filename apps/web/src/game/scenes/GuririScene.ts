@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { TRASH_LABELS, TRASH_XP } from '@guriri/shared';
 import { useGameStore } from '../../store/gameStore';
 import { HD_ZONES, WORLD_H, WORLD_W, type ZoneDef, type ZoneId } from '../map/hdZones';
+import { AmbientLayer } from '../ambient/AmbientLayer';
 
 interface Interactable {
   x: number;
@@ -40,6 +41,7 @@ export class GuririScene extends Phaser.Scene {
   private restingaWarnCooldown = 0;
   private collectedKeys = new Set<string>();
   private villainSprite?: Phaser.GameObjects.Sprite;
+  private ambient?: AmbientLayer;
 
   // Dev-only F2 placement & water-mask overlay tool state
   private devToolActive = false;
@@ -125,6 +127,11 @@ export class GuririScene extends Phaser.Scene {
 
     // Load initial zone
     this.loadZone(store.activeZone);
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.ambient?.destroy();
+      this.ambient = undefined;
+    });
 
     if (import.meta.env.DEV) {
       this.setupDevPlacementTool();
@@ -269,6 +276,10 @@ export class GuririScene extends Phaser.Scene {
     this.currentZoneId = zoneId;
     useGameStore.getState().setActiveZone(zoneId, zone.name);
 
+    // Clear previous ambient layer BEFORE zoneGroup.clear so BitmapMasks are cleared cleanly
+    this.ambient?.destroy();
+    this.ambient = undefined;
+
     // Clear previous zone objects
     this.zoneGroup.clear(true, true);
     this.colliderGroup.clear(true, true);
@@ -280,6 +291,8 @@ export class GuririScene extends Phaser.Scene {
     // 1. Illustrated HD zone background (exact match to Mapa Conceitual v5)
     const bg = this.add.image(0, 0, zone.textureKey).setOrigin(0, 0).setDepth(0);
     this.zoneGroup.add(bg);
+
+    this.ambient = new AmbientLayer(this, zoneId);
 
     if (import.meta.env.DEV) {
       this.syncDevMaskOverlays();
@@ -495,6 +508,8 @@ export class GuririScene extends Phaser.Scene {
     for (const g of this.amberGlows) {
       g.setAlpha(Phaser.Math.Linear(g.alpha, targetGlow, 0.08));
     }
+
+    this.ambient?.update(delta, state.isNight, this.player, this.cameras.main);
 
     // Sync shadow and Y-sort depth
     this.shadow.setPosition(this.player.x, this.player.y + 26);
