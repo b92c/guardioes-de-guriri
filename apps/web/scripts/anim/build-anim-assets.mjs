@@ -95,18 +95,28 @@ function resizeNearest(img, targetW, targetH) {
   return out;
 }
 
-function downsample4xDominant(img, minOpaquePixels = 5) {
-  const outW = Math.floor(img.width / 4);
-  const outH = Math.floor(img.height / 4);
+function downsampleIsotropicDominant(img, scale, minOpaqueRatio = 0.32) {
+  const outW = Math.max(1, Math.round(img.width * scale));
+  const outH = Math.max(1, Math.round(img.height * scale));
   const out = createImage(outW, outH);
+  const inv = 1 / scale;
 
   for (let oy = 0; oy < outH; oy++) {
+    const sy0 = Math.floor(oy * inv);
+    const sy1 = Math.min(img.height, Math.max(sy0 + 1, Math.ceil((oy + 1) * inv)));
     for (let ox = 0; ox < outW; ox++) {
+      const sx0 = Math.floor(ox * inv);
+      const sx1 = Math.min(img.width, Math.max(sx0 + 1, Math.ceil((ox + 1) * inv)));
+
       const opaque = [];
-      let sumR = 0, sumG = 0, sumB = 0;
-      for (let dy = 0; dy < 4; dy++) {
-        for (let dx = 0; dx < 4; dx++) {
-          const si = ((oy * 4 + dy) * img.width + (ox * 4 + dx)) * 4;
+      let total = 0;
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      for (let sy = sy0; sy < sy1; sy++) {
+        for (let sx = sx0; sx < sx1; sx++) {
+          total++;
+          const si = (sy * img.width + sx) * 4;
           if (img.data[si + 3] >= 128) {
             const r = img.data[si];
             const g = img.data[si + 1];
@@ -119,9 +129,8 @@ function downsample4xDominant(img, minOpaquePixels = 5) {
         }
       }
 
-      if (opaque.length < minOpaquePixels) continue;
+      if (opaque.length === 0 || opaque.length / total < minOpaqueRatio) continue;
 
-      // Pick the opaque sample closest to block mean (preserves crisp pixel color without halo blur)
       const meanR = sumR / opaque.length;
       const meanG = sumG / opaque.length;
       const meanB = sumB / opaque.length;
@@ -143,6 +152,10 @@ function downsample4xDominant(img, minOpaquePixels = 5) {
     }
   }
   return out;
+}
+
+function downsample4xDominant(img, minOpaquePixels = 5) {
+  return downsampleIsotropicDominant(img, 0.25, minOpaquePixels / 16);
 }
 
 function flipX(img) {
@@ -180,19 +193,78 @@ function cleanChromaKey(img, opts = {}) {
   return removeMagentaSpill(bgRemoved);
 }
 
-function stripBottomShadow64x80(img) {
+function stripDarkMagentaFringe(img) {
   const out = { width: img.width, height: img.height, data: new Uint8Array(img.data) };
-  const startY = Math.floor(out.height * 0.88);
-  for (let y = startY; y < out.height; y++) {
-    for (let x = 0; x < out.width; x++) {
-      const i = (y * out.width + x) * 4;
-      if (out.data[i + 3] === 0) continue;
+  for (let p = 0; p < out.width * out.height; p++) {
+    const i = p * 4;
+    if (out.data[i + 3] === 0) continue;
+    const r = out.data[i];
+    const g = out.data[i + 1];
+    const b = out.data[i + 2];
+    // Remove dark-magenta anti-aliased outline fringe (e.g. #402A1C blended with #FF00FF)
+    if (r > g + 35 && b > g + 35 && Math.abs(r - b) < 55 && r + b > 2.2 * g + 30) {
+      out.data[i + 3] = 0;
+    }
+  }
+  return out;
+}
+
+function stripDetachedBottomShadow(img) {
+  // Only strip detached low-saturation components in the bottom 12% that are not connected
+  // to the character body above 85% of the opaque bounding box, preserving light shoe soles.
+  const b = getOpaqueBounds(img, 128);
+  if (!b) return img;
+  const out = { width: img.width, height: img.height, data: new Uint8Array(img.data) };
+  const w = out.width;
+  const h = out.height;
+  const anchorMaxY = b.y + Math.floor(b.h * 0.85);
+  const shadowMinY = b.y + Math.floor(b.h * 0.88);
+
+  const visited = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  let head = 0;
+  let tail = 0;
+
+  for (let y = b.y; y <= anchorMaxY && y < h; y++) {
+    for (let x = b.x; x < b.x + b.w; x++) {
+      const p = y * w + x;
+      if (out.data[p * 4 + 3] >= 128 && !visited[p]) {
+        visited[p] = 1;
+        queue[tail++] = p;
+      }
+    }
+  }
+
+  while (head < tail) {
+    const p = queue[head++];
+    const x = p % w;
+    const y = (p - x) / w;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const np = ny * w + nx;
+        if (!visited[np] && out.data[np * 4 + 3] >= 128) {
+          visited[np] = 1;
+          queue[tail++] = np;
+        }
+      }
+    }
+  }
+
+  for (let y = shadowMinY; y < b.y + b.h && y < h; y++) {
+    for (let x = b.x; x < b.x + b.w; x++) {
+      const p = y * w + x;
+      if (visited[p] || out.data[p * 4 + 3] === 0) continue;
+      const i = p * 4;
       const r = out.data[i];
       const g = out.data[i + 1];
-      const b = out.data[i + 2];
-      const avg = (r + g + b) / 3;
-      const sat = Math.max(r, g, b) - Math.min(r, g, b);
-      if (avg > 155 && avg < 230 && sat < 35) {
+      const bl = out.data[i + 2];
+      const avg = (r + g + bl) / 3;
+      const sat = Math.max(r, g, bl) - Math.min(r, g, bl);
+      if (avg > 140 && avg < 235 && sat < 40) {
         out.data[i + 3] = 0;
       }
     }
@@ -229,58 +301,114 @@ function alignHeroFrame64x80(frame64x80) {
   return out;
 }
 
-function processHeroSheet(sheetPath, frameCount, paletteRgb) {
+function extractCleanHeroCells(sheetPath, frameCount) {
   const raw = loadImage(sheetPath);
   const cellW = Math.floor(raw.width / 3);
   const cellH = Math.floor(raw.height / 2);
-  const frames = [];
+  const cells = [];
 
   for (let i = 0; i < frameCount; i++) {
     const col = i % 3;
     const row = Math.floor(i / 3);
-    let cell = crop(raw, col * cellW, row * cellH, cellW, cellH);
-    if (cell.width !== 256 || cell.height !== 320) {
-      cell = resizeNearest(cell, 256, 320);
-    }
-    const clean = cleanChromaKey(cell, { tolerance: 65 });
-    const down = downsample4xDominant(clean, 5);
-    const noShadow = stripBottomShadow64x80(down);
-    const locked = snapToPalette(noShadow, paletteRgb);
-    const aligned = alignHeroFrame64x80(locked);
-    frames.push(aligned);
+    const cell = crop(raw, col * cellW, row * cellH, cellW, cellH);
+    const chromaCleaned = cleanChromaKey(cell, { tolerance: 65 });
+    const fringeCleaned = stripDarkMagentaFringe(chromaCleaned);
+    const noShadow = stripDetachedBottomShadow(fringeCleaned);
+    cells.push(noShadow);
   }
-  return frames;
+  return cells;
 }
 
-function buildHeroes(required) {
+function finalizeHeroSheet(cleanCells, paletteRgb) {
+  let sheetMaxW = 1;
+  let sheetMaxH = 1;
+  for (const c of cleanCells) {
+    const b = getOpaqueBounds(c, 128);
+    if (!b) continue;
+    if (b.w > sheetMaxW) sheetMaxW = b.w;
+    if (b.h > sheetMaxH) sheetMaxH = b.h;
+  }
+
+  // Uniform per-sheet scale: normalizes character height across independently generated
+  // sheets (e.g. 1248x832 vs 1152x864) while preserving 1px pose/breathing deltas inside each sheet.
+  const sheetScale = Math.min(62 / sheetMaxW, 74 / sheetMaxH);
+
+  return cleanCells.map((cleanCell) => {
+    const down = downsampleIsotropicDominant(cleanCell, sheetScale, 0.32);
+    const locked = snapToPalette(down, paletteRgb);
+    return alignHeroFrame64x80(locked);
+  });
+}
+
+function buildHeroes(required, targetHero = null) {
   const heroesDir = path.join(RAW_ANIM_DIR, 'heroes');
-  const heroes = ['noah', 'isis'];
-  const missing = [];
+  const heroes = targetHero ? [targetHero] : ['noah', 'isis'];
+  let builtCount = 0;
 
   for (const hero of heroes) {
+    const missing = [];
     for (const kind of ['walk', 'idle']) {
       for (const dir of ['down', 'up', 'right']) {
         const p = path.join(heroesDir, `${hero}_${kind}_${dir}.png`);
         if (!fs.existsSync(p)) missing.push(p);
       }
     }
-  }
 
-  if (missing.length > 0) {
-    if (required) {
-      console.error(`Faltam ${missing.length} arquivo(s) bruto(s) de heróis:\n  - ${missing.join('\n  - ')}`);
-      process.exit(1);
+    if (missing.length > 0) {
+      if (required && targetHero) {
+        console.error(
+          `Faltam ${missing.length} arquivo(s) bruto(s) para o herói "${hero}":\n  - ${missing.join('\n  - ')}`,
+        );
+        process.exit(1);
+      }
+      console.log(`[SKIP] Herói ${hero}: faltam ${missing.length} folha(s) em ${heroesDir}.`);
+      continue;
     }
-    console.log(`[SKIP] Heróis: faltam ${missing.length} folha(s) em ${heroesDir}.`);
-    return;
-  }
 
-  fs.mkdirSync(OUT_ANIM_DIR, { recursive: true });
-
-  for (const hero of heroes) {
+    fs.mkdirSync(OUT_ANIM_DIR, { recursive: true });
     const paletteRgb = loadPaletteRgb(path.join(PALETTES_DIR, `${hero}.json`));
-    const sheet = createImage(384, 640); // 6 cols x 8 rows of 64x80
 
+    const rawClean = {
+      walk: {
+        down: extractCleanHeroCells(path.join(heroesDir, `${hero}_walk_down.png`), 6),
+        up: extractCleanHeroCells(path.join(heroesDir, `${hero}_walk_up.png`), 6),
+        right: extractCleanHeroCells(path.join(heroesDir, `${hero}_walk_right.png`), 6),
+      },
+      idle: {
+        down: extractCleanHeroCells(path.join(heroesDir, `${hero}_idle_down.png`), 4),
+        up: extractCleanHeroCells(path.join(heroesDir, `${hero}_idle_up.png`), 4),
+        right: extractCleanHeroCells(path.join(heroesDir, `${hero}_idle_right.png`), 4),
+      },
+    };
+
+    const walkLeftOverride = path.join(heroesDir, `${hero}_walk_left.png`);
+    const idleLeftOverride = path.join(heroesDir, `${hero}_idle_left.png`);
+    if (fs.existsSync(walkLeftOverride)) {
+      rawClean.walk.left = extractCleanHeroCells(walkLeftOverride, 6);
+    }
+    if (fs.existsSync(idleLeftOverride)) {
+      rawClean.idle.left = extractCleanHeroCells(idleLeftOverride, 4);
+    }
+
+    const walkFramesByDir = {
+      down: finalizeHeroSheet(rawClean.walk.down, paletteRgb),
+      up: finalizeHeroSheet(rawClean.walk.up, paletteRgb),
+      right: finalizeHeroSheet(rawClean.walk.right, paletteRgb),
+    };
+    walkFramesByDir.left = rawClean.walk.left
+      ? finalizeHeroSheet(rawClean.walk.left, paletteRgb)
+      : walkFramesByDir.right.map((f) => flipX(f));
+
+    const idleFramesByDir = {
+      down: finalizeHeroSheet(rawClean.idle.down, paletteRgb),
+      up: finalizeHeroSheet(rawClean.idle.up, paletteRgb),
+      right: finalizeHeroSheet(rawClean.idle.right, paletteRgb),
+    };
+    idleFramesByDir.left = rawClean.idle.left
+      ? finalizeHeroSheet(rawClean.idle.left, paletteRgb)
+      : idleFramesByDir.right.map((f) => flipX(f));
+
+    const sheet = createImage(384, 640); // 6 cols x 8 rows of 64x80
     const dirRows = [
       { dir: 'down', walkRow: 0, idleRow: 4 },
       { dir: 'up', walkRow: 1, idleRow: 5 },
@@ -288,37 +416,20 @@ function buildHeroes(required) {
       { dir: 'right', walkRow: 3, idleRow: 7 },
     ];
 
-    const walkRight = processHeroSheet(path.join(heroesDir, `${hero}_walk_right.png`), 6, paletteRgb);
-    const idleRight = processHeroSheet(path.join(heroesDir, `${hero}_idle_right.png`), 4, paletteRgb);
-
     for (const { dir, walkRow, idleRow } of dirRows) {
-      let walkFrames;
-      let idleFrames;
-
-      if (dir === 'left') {
-        const walkLeftOverride = path.join(heroesDir, `${hero}_walk_left.png`);
-        const idleLeftOverride = path.join(heroesDir, `${hero}_idle_left.png`);
-        walkFrames = fs.existsSync(walkLeftOverride)
-          ? processHeroSheet(walkLeftOverride, 6, paletteRgb)
-          : walkRight.map((f) => flipX(f));
-        idleFrames = fs.existsSync(idleLeftOverride)
-          ? processHeroSheet(idleLeftOverride, 4, paletteRgb)
-          : idleRight.map((f) => flipX(f));
-      } else if (dir === 'right') {
-        walkFrames = walkRight;
-        idleFrames = idleRight;
-      } else {
-        walkFrames = processHeroSheet(path.join(heroesDir, `${hero}_walk_${dir}.png`), 6, paletteRgb);
-        idleFrames = processHeroSheet(path.join(heroesDir, `${hero}_idle_${dir}.png`), 4, paletteRgb);
-      }
-
-      walkFrames.forEach((f, col) => blit(sheet, f, col * 64, walkRow * 80));
-      idleFrames.forEach((f, col) => blit(sheet, f, col * 64, idleRow * 80));
+      walkFramesByDir[dir].forEach((f, col) => blit(sheet, f, col * 64, walkRow * 80));
+      idleFramesByDir[dir].forEach((f, col) => blit(sheet, f, col * 64, idleRow * 80));
     }
 
     const outPath = path.join(OUT_ANIM_DIR, `${hero}_anim.png`);
     savePng(outPath, sheet);
-    console.log(`[OK] Gerado ${outPath} (384x640)`);
+    builtCount++;
+    console.log(`[OK] Gerado ${outPath} (384x640, per-sheet uniform scale)`);
+  }
+
+  if (required && builtCount === 0) {
+    console.error(`Nenhum herói completo encontrado em ${heroesDir}.`);
+    process.exit(1);
   }
 }
 
@@ -566,14 +677,31 @@ function parseOnlyArg(argv) {
   return val;
 }
 
-const only = parseOnlyArg(process.argv.slice(2));
+function parseHeroArg(argv) {
+  const idx = argv.indexOf('--hero');
+  if (idx === -1) return null;
+  const val = argv[idx + 1];
+  const valid = new Set(['noah', 'isis']);
+  if (!val || !valid.has(val)) {
+    console.error(`Valor inválido para --hero: ${val ?? '(vazio)'}. Use noah|isis.`);
+    process.exit(1);
+  }
+  return val;
+}
+
+const argv = process.argv.slice(2);
+const only = parseOnlyArg(argv);
+const targetHero = parseHeroArg(argv);
+
 if (only) {
-  if (only === 'heroes') buildHeroes(true);
+  if (only === 'heroes') buildHeroes(true, targetHero);
   else if (only === 'water') buildWater(true);
   else if (only === 'foliage') buildFoliage(true);
   else if (only === 'air') buildAir(true);
+} else if (targetHero) {
+  buildHeroes(true, targetHero);
 } else {
-  buildHeroes(false);
+  buildHeroes(false, null);
   buildWater(false);
   buildFoliage(false);
   buildAir(false);

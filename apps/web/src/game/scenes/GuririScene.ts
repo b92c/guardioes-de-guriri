@@ -71,9 +71,10 @@ export class GuririScene extends Phaser.Scene {
     this.zoneGroup = this.add.group();
     this.colliderGroup = this.physics.add.staticGroup();
 
-    // Soft shadow + HD Hero Sprite
+    // Soft shadow + Animated Hero Sprite (fallback to *_hd if *_anim absent)
     this.shadow = this.add.image(0, 0, 'char_shadow').setScale(0.75).setDepth(90);
-    this.player = this.physics.add.sprite(865, 418, `${hero}_hd`, 0);
+    const heroTex = this.textures.exists(`${hero}_anim`) ? `${hero}_anim` : `${hero}_hd`;
+    this.player = this.physics.add.sprite(865, 418, heroTex, 0);
     this.player.setScale(0.72); // ~57px tall, ideal for 1344x756 HD maps
     this.player.setCollideWorldBounds(true);
     const body = this.player.body as Phaser.Physics.Arcade.Body;
@@ -516,14 +517,15 @@ export class GuririScene extends Phaser.Scene {
     if (this.cursors.up.isDown || this.keys.w.isDown || v.up) vy = -1;
     else if (this.cursors.down.isDown || this.keys.s.isDown || v.down) vy = 1;
 
-    const speed = this.keys.shift.isDown ? 260 : 185;
+    const running = this.keys.shift.isDown;
+    const speed = running ? 260 : 185;
     const vec = new Phaser.Math.Vector2(vx, vy).normalize().scale(speed);
     this.player.setVelocity(vec.x, vec.y);
 
     if (vx !== 0 || vy !== 0) {
       if (Math.abs(vx) > Math.abs(vy)) this.lastDir = vx < 0 ? 'left' : 'right';
       else this.lastDir = vy < 0 ? 'up' : 'down';
-      this.player.anims.play(`${hero}_walk_${this.lastDir}`, true);
+      this.player.anims.play(`${hero}_${running ? 'run' : 'walk'}_${this.lastDir}`, true);
     } else {
       this.player.anims.play(`${hero}_idle_${this.lastDir}`, true);
     }

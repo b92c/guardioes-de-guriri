@@ -16,6 +16,14 @@ export class BootScene extends Phaser.Scene {
     this.load.spritesheet('noah_hd', '/assets/noah_hd.png', { frameWidth: 64, frameHeight: 80 });
     this.load.spritesheet('isis_hd', '/assets/isis_hd.png', { frameWidth: 64, frameHeight: 80 });
 
+    // Animated Hero Spritesheets (384x640 = 6x8 of 64x80: rows 0-3 walk 6f, rows 4-7 idle 4f)
+    for (const hero of ['noah', 'isis'] as const) {
+      this.load.spritesheet(`${hero}_anim`, `/assets/anim/${hero}_anim.png`, {
+        frameWidth: 64,
+        frameHeight: 80,
+      });
+    }
+
     // Existing crisp transparent props/entities/NPCs
     this.load.spritesheet('entities_16', '/assets/entities_16x16.png', { frameWidth: 16, frameHeight: 16 });
     this.load.spritesheet('npcs_16x32', '/assets/npcs_16x32.png', { frameWidth: 16, frameHeight: 32 });
@@ -28,24 +36,64 @@ export class BootScene extends Phaser.Scene {
   }
 
   create() {
-    // Register smooth animations for both HD heroes
+    // Apply NEAREST filtering only on crisp pixel/animated hero textures (never global pixelArt: true)
+    for (const key of ['noah_anim', 'isis_anim'] as const) {
+      if (this.textures.exists(key)) {
+        this.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
+      }
+    }
+
+    // Register hero animations from *_anim (fall back to *_hd only when *_anim is absent)
+    const ROWS = { down: 0, up: 1, left: 2, right: 3 } as const;
     for (const hero of ['noah', 'isis'] as const) {
-      const key = `${hero}_hd`;
-      const dirs = ['down', 'up', 'left', 'right'] as const;
-      dirs.forEach((dir, row) => {
-        this.anims.create({
-          key: `${hero}_idle_${dir}`,
-          frames: [{ key, frame: row * 4 }],
-          frameRate: 2,
-          repeat: -1,
-        });
-        this.anims.create({
-          key: `${hero}_walk_${dir}`,
-          frames: this.anims.generateFrameNumbers(key, { start: row * 4, end: row * 4 + 3 }),
-          frameRate: 7,
-          repeat: -1,
-        });
-      });
+      const animKey = `${hero}_anim`;
+      if (this.textures.exists(animKey)) {
+        for (const [dir, row] of Object.entries(ROWS)) {
+          const walkStart = row * 6;
+          this.anims.create({
+            key: `${hero}_walk_${dir}`,
+            frames: this.anims.generateFrameNumbers(animKey, { start: walkStart, end: walkStart + 5 }),
+            frameRate: 9,
+            repeat: -1,
+          });
+          this.anims.create({
+            key: `${hero}_run_${dir}`,
+            frames: this.anims.generateFrameNumbers(animKey, { start: walkStart, end: walkStart + 5 }),
+            frameRate: 13,
+            repeat: -1,
+          });
+          const idleStart = (row + 4) * 6;
+          this.anims.create({
+            key: `${hero}_idle_${dir}`,
+            frames: this.anims.generateFrameNumbers(animKey, { start: idleStart, end: idleStart + 3 }),
+            frameRate: 4,
+            yoyo: true,
+            repeat: -1,
+          });
+        }
+      } else {
+        const hdKey = `${hero}_hd`;
+        for (const [dir, row] of Object.entries(ROWS)) {
+          this.anims.create({
+            key: `${hero}_idle_${dir}`,
+            frames: [{ key: hdKey, frame: row * 4 }],
+            frameRate: 2,
+            repeat: -1,
+          });
+          this.anims.create({
+            key: `${hero}_walk_${dir}`,
+            frames: this.anims.generateFrameNumbers(hdKey, { start: row * 4, end: row * 4 + 3 }),
+            frameRate: 7,
+            repeat: -1,
+          });
+          this.anims.create({
+            key: `${hero}_run_${dir}`,
+            frames: this.anims.generateFrameNumbers(hdKey, { start: row * 4, end: row * 4 + 3 }),
+            frameRate: 11,
+            repeat: -1,
+          });
+        }
+      }
     }
 
     // Soft radial amber glow texture for cozy night lighting (no flat circles)
