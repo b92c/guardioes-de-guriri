@@ -277,10 +277,203 @@ function checkNoMagenta(canvas, relPath, errors) {
   }
 }
 
+function stripCommentsPreservingStrings(src) {
+  let out = '';
+  let i = 0;
+  let quote = null;
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === '\\') {
+        out += next ?? '';
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < src.length && src[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++;
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function findMatchingDelim(src, openIdx, openChar, closeChar) {
+  let depth = 0;
+  let quote = null;
+  for (let i = openIdx; i < src.length; i++) {
+    const ch = src[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === openChar) depth++;
+    else if (ch === closeChar) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function extractTopLevelPropValue(objBody, propName, openChar, closeChar) {
+  let depthBrace = 0;
+  let depthBracket = 0;
+  let quote = null;
+
+  for (let i = 0; i < objBody.length; i++) {
+    const ch = objBody[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') {
+      depthBrace++;
+      continue;
+    }
+    if (ch === '}') {
+      depthBrace--;
+      continue;
+    }
+    if (ch === '[') {
+      depthBracket++;
+      continue;
+    }
+    if (ch === ']') {
+      depthBracket--;
+      continue;
+    }
+
+    if (depthBrace === 0 && depthBracket === 0 && objBody.startsWith(propName, i)) {
+      const prev = i === 0 ? '' : objBody[i - 1];
+      const nextIdx = i + propName.length;
+      const after = objBody[nextIdx] ?? '';
+      const isIdentStart = !/[A-Za-z0-9_$]/.test(prev);
+      const isIdentEnd = !/[A-Za-z0-9_$]/.test(after);
+      if (isIdentStart && isIdentEnd) {
+        let j = nextIdx;
+        while (j < objBody.length && /\s/.test(objBody[j])) j++;
+        if (objBody[j] === ':') {
+          j++;
+          while (j < objBody.length && /\s/.test(objBody[j])) j++;
+          if (objBody[j] === openChar) {
+            const end = findMatchingDelim(objBody, j, openChar, closeChar);
+            if (end !== -1) return objBody.slice(j + 1, end);
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function countTopLevelObjectElements(arrBody) {
+  let count = 0;
+  let depthBrace = 0;
+  let depthBracket = 0;
+  let quote = null;
+
+  for (let i = 0; i < arrBody.length; i++) {
+    const ch = arrBody[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '[') depthBracket++;
+    else if (ch === ']') depthBracket--;
+    else if (ch === '{') {
+      if (depthBrace === 0 && depthBracket === 0) count++;
+      depthBrace++;
+    } else if (ch === '}') {
+      depthBrace--;
+    }
+  }
+  return count;
+}
+
+function parseAmbientZoneCounts(ambientDefsPath) {
+  const raw = fs.readFileSync(ambientDefsPath, 'utf8');
+  const clean = stripCommentsPreservingStrings(raw);
+  const match = /export\s+const\s+AMBIENT\b[^=]*=\s*\{/.exec(clean);
+  if (!match) {
+    throw new Error(`Could not locate "export const AMBIENT = {" in ${ambientDefsPath}`);
+  }
+  const openIdx = match.index + match[0].length - 1;
+  const closeIdx = findMatchingDelim(clean, openIdx, '{', '}');
+  if (closeIdx === -1) {
+    throw new Error(`Unbalanced braces for AMBIENT in ${ambientDefsPath}`);
+  }
+  const ambientBody = clean.slice(openIdx + 1, closeIdx);
+  const zones = ['norte', 'centro', 'sul', 'barra_nova'];
+  const result = {};
+
+  for (const z of zones) {
+    const zoneBody = extractTopLevelPropValue(ambientBody, z, '{', '}');
+    if (zoneBody === null) {
+      throw new Error(`Missing zone "${z}" in AMBIENT (${ambientDefsPath})`);
+    }
+    const waterBody = extractTopLevelPropValue(zoneBody, 'water', '[', ']');
+    const foamBody = extractTopLevelPropValue(zoneBody, 'foam', '[', ']');
+    const foliageBody = extractTopLevelPropValue(zoneBody, 'foliage', '[', ']');
+    if (waterBody === null || foamBody === null || foliageBody === null) {
+      throw new Error(`Zone "${z}" missing water/foam/foliage array in ${ambientDefsPath}`);
+    }
+    const water = countTopLevelObjectElements(waterBody);
+    const foam = countTopLevelObjectElements(foamBody);
+    const foliage = countTopLevelObjectElements(foliageBody);
+    result[z] = { water, foam, foliage, totalStatic: water + foam + foliage };
+  }
+  return result;
+}
+
 export function verifyAnimAssets(assetsDir = DEFAULT_ASSETS_DIR, options = {}) {
   const { stage = 4, animPartial = false } = options;
   const errors = [];
   const checked = [];
+  const info = [];
 
   const checkSimpleAnimSheet = (relPath, expectedW, expectedH, frameW, frameH, opts = {}) => {
     const { requireNonEmptyFrames = true } = opts;
@@ -559,7 +752,63 @@ export function verifyAnimAssets(assetsDir = DEFAULT_ASSETS_DIR, options = {}) {
     }
   }
 
-  return { ok: errors.length === 0, checked, errors };
+  // Stage 4: Sprite-cap per zone (<= 55 static ambient sprites) & GPU texture footprint (<= 10 MB)
+  if (stage >= 4) {
+    const candidateFromAssets = path.resolve(assetsDir, '../../src/game/map/ambientDefs.ts');
+    const ambientDefsPath = fs.existsSync(candidateFromAssets)
+      ? candidateFromAssets
+      : path.resolve(__dirname, '../src/game/map/ambientDefs.ts');
+
+    if (!fs.existsSync(ambientDefsPath)) {
+      errors.push(`Missing ambientDefs.ts for Stage 4 sprite-cap check: ${ambientDefsPath}`);
+    } else {
+      try {
+        const zoneCounts = parseAmbientZoneCounts(ambientDefsPath);
+        const summaryParts = [];
+        for (const [zone, counts] of Object.entries(zoneCounts)) {
+          summaryParts.push(
+            `${zone}=${counts.totalStatic}(w${counts.water}+f${counts.foam}+t${counts.foliage})`,
+          );
+          if (counts.totalStatic > 55) {
+            errors.push(
+              `ambientDefs.ts zone "${zone}": static ambient sprite count ${counts.totalStatic} exceeds 55 (max 59 <= 60 with 4 glints)`,
+            );
+          }
+        }
+        info.push(
+          `Zone static ambient sprite counts (cap <= 55, <= 59 w/ 4 glints): ${summaryParts.join(', ')}`,
+        );
+      } catch (err) {
+        errors.push(`Failed to parse ambientDefs.ts: ${err.message}`);
+      }
+    }
+
+    const animDir = path.join(assetsDir, 'anim');
+    if (fs.existsSync(animDir)) {
+      const animPngs = fs
+        .readdirSync(animDir, { withFileTypes: true })
+        .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.png'))
+        .map((e) => e.name)
+        .sort();
+
+      let totalBytes = 0;
+      for (const name of animPngs) {
+        const img = readPng(path.join(animDir, name));
+        totalBytes += img.width * img.height * 4;
+      }
+      const totalMb = totalBytes / (1024 * 1024);
+      info.push(
+        `Anim RGBA GPU texture footprint (public/assets/anim/*.png, ${animPngs.length} file(s)): ${totalMb.toFixed(2)} MB (budget ~8 MB, fail > 10 MB)`,
+      );
+      if (totalBytes > 10 * 1024 * 1024) {
+        errors.push(
+          `public/assets/anim/*.png uncompressed RGBA footprint ${totalMb.toFixed(2)} MB exceeds 10 MB limit`,
+        );
+      }
+    }
+  }
+
+  return { ok: errors.length === 0, checked, errors, info };
 }
 
 function parseAnimStage(argv) {
@@ -593,11 +842,15 @@ if (isMain) {
   const animResult = verifyAnimAssets(DEFAULT_ASSETS_DIR, { stage: animStage, animPartial });
   const errors = [...legacyResult.errors, ...animResult.errors];
   const checked = [...legacyResult.checked, ...animResult.checked];
+  const info = [...(animResult.info ?? [])];
 
   if (errors.length > 0) {
     console.error(`Asset verification FAILED (${errors.length} error(s)):`);
     for (const err of errors) {
       console.error(`  - ${err}`);
+    }
+    for (const line of info) {
+      console.error(`  [INFO] ${line}`);
     }
     process.exit(1);
   }
@@ -605,6 +858,9 @@ if (isMain) {
   console.log(
     `Asset verification PASSED (${checked.length} asset(s) verified, anim-stage=${animStage}${partial ? ' [partial mode]' : ''}${animPartial ? ' [anim-partial]' : ''}).`,
   );
+  for (const line of info) {
+    console.log(`  [INFO] ${line}`);
+  }
   for (const item of checked) {
     console.log(
       `  [OK] ${item.relPath} (${item.width}x${item.height}, ${item.frames} frame(s), ${item.kind})`,

@@ -66,7 +66,7 @@ export class AmbientLayer {
   private gustTween?: Phaser.Tweens.Tween;
   private waterFrameAcc = 0;
   private glintAcc = 0;
-  private cullAcc = 0;
+  private cullAcc = 500;
   private reducedMotion = false;
   private destroyed = false;
 
@@ -255,6 +255,7 @@ export class AmbientLayer {
     if (enabled) {
       for (const c of this.canopies) {
         c.anims.pause(c.anims.currentAnim?.frames[0]);
+        c.anims.timeScale = 0.9;
       }
       for (const f of this.foamSprites) {
         f.anims.pause(f.anims.currentAnim?.frames[0]);
@@ -267,21 +268,28 @@ export class AmbientLayer {
         this.gustTween = undefined;
       }
       this.wind = 0.3;
-      this.leafEmitter?.stop();
-      this.sandEmitter?.stop();
+      this.leafEmitter?.stop(true);
+      this.leafEmitter?.killAll();
+      this.sandEmitter?.stop(true);
+      this.sandEmitter?.killAll();
 
       for (const glint of this.activeGlints) {
         glint.destroy();
       }
       this.activeGlints.clear();
     } else {
+      this.waterFrameAcc = 0;
+      this.glintAcc = 0;
+      this.cullAcc = 500;
+
       for (const f of this.foamSprites) {
         f.anims.resume();
       }
       const view = this.scene.cameras.main?.worldView;
+      const hasValidView = Boolean(view && view.width > 0 && view.height > 0);
       for (const c of this.canopies) {
         c.anims.timeScale = 0.6 + this.wind;
-        if (!view || Phaser.Geom.Intersects.RectangleToRectangle(view, c.getBounds())) {
+        if (!hasValidView || Phaser.Geom.Intersects.RectangleToRectangle(view, c.getBounds())) {
           c.anims.resume();
         }
       }
@@ -317,7 +325,8 @@ export class AmbientLayer {
 
     if (this.reducedMotion) return;
 
-    const dt = delta / 1000;
+    const safeDelta = Math.min(Math.max(delta, 0), 100);
+    const dt = safeDelta / 1000;
 
     // Scroll water overlays by flow velocity
     for (const w of this.waterLayers) {
@@ -331,7 +340,7 @@ export class AmbientLayer {
     }
 
     // Step 8 water animation frames every 140 ms
-    this.waterFrameAcc += delta;
+    this.waterFrameAcc += safeDelta;
     if (this.waterFrameAcc >= 140) {
       this.waterFrameAcc %= 140;
       for (const w of this.waterLayers) {
@@ -341,7 +350,7 @@ export class AmbientLayer {
     }
 
     // Spawn transient water glints (~300 ms, capped at 4 concurrent)
-    this.glintAcc += delta;
+    this.glintAcc += safeDelta;
     if (this.glintAcc >= 300) {
       this.glintAcc %= 300;
       if (
@@ -373,17 +382,21 @@ export class AmbientLayer {
     }
 
     // Off-camera canopy animation culling every 500 ms
-    this.cullAcc += delta;
-    if (this.cullAcc >= 500) {
+    this.cullAcc += safeDelta;
+    if (
+      this.cullAcc >= 500 &&
+      cam &&
+      cam.worldView.width > 0 &&
+      cam.worldView.height > 0 &&
+      this.canopies.length > 0
+    ) {
       this.cullAcc %= 500;
-      if (cam && this.canopies.length > 0) {
-        const view = cam.worldView;
-        for (const c of this.canopies) {
-          if (Phaser.Geom.Intersects.RectangleToRectangle(view, c.getBounds())) {
-            c.anims.resume();
-          } else {
-            c.anims.pause();
-          }
+      const view = cam.worldView;
+      for (const c of this.canopies) {
+        if (Phaser.Geom.Intersects.RectangleToRectangle(view, c.getBounds())) {
+          c.anims.resume();
+        } else {
+          c.anims.pause();
         }
       }
     }

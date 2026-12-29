@@ -8,6 +8,7 @@ export function HudOverlay() {
   const isNight = useGameStore((s) => s.isNight);
   const largeText = useGameStore((s) => s.largeText);
   const muted = useGameStore((s) => s.muted);
+  const reducedMotion = useGameStore((s) => s.reducedMotion);
   const toast = useGameStore((s) => s.toast);
 
   const setDiaryOpen = useGameStore((s) => s.setDiaryOpen);
@@ -15,6 +16,7 @@ export function HudOverlay() {
   const toggleNight = useGameStore((s) => s.toggleNight);
   const toggleLargeText = useGameStore((s) => s.toggleLargeText);
   const toggleMuted = useGameStore((s) => s.toggleMuted);
+  const toggleReducedMotion = useGameStore((s) => s.toggleReducedMotion);
   const clearAuth = useGameStore((s) => s.clearAuth);
   const setVirtualInput = useGameStore((s) => s.setVirtualInput);
 
@@ -68,6 +70,20 @@ export function HudOverlay() {
           </button>
           <button type="button" className="stardew-btn stardew-btn-secondary" onClick={toggleNight}>
             {isNight ? '🌙 Noite' : '☀️ Dia'}
+          </button>
+          <button
+            type="button"
+            className="stardew-btn stardew-btn-secondary"
+            aria-pressed={reducedMotion}
+            aria-label={reducedMotion ? 'Movimento reduzido ativado' : 'Reduzir movimento ambiental'}
+            title={
+              reducedMotion
+                ? 'Movimento reduzido ativo (clique para restaurar animações ambientais)'
+                : 'Reduzir movimento ambiental (congela água, vento e árvores)'
+            }
+            onClick={toggleReducedMotion}
+          >
+            {reducedMotion ? '⏸️ Mov. Reduzido' : '🎞️ Movimento'}
           </button>
           <button
             type="button"

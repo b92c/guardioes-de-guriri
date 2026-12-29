@@ -42,6 +42,7 @@ export class GuririScene extends Phaser.Scene {
   private collectedKeys = new Set<string>();
   private villainSprite?: Phaser.GameObjects.Sprite;
   private ambient?: AmbientLayer;
+  private lastReducedMotion = false;
 
   // Dev-only F2 placement & water-mask overlay tool state
   private devToolActive = false;
@@ -293,6 +294,9 @@ export class GuririScene extends Phaser.Scene {
     this.zoneGroup.add(bg);
 
     this.ambient = new AmbientLayer(this, zoneId);
+    const initialReducedMotion = useGameStore.getState().reducedMotion;
+    this.lastReducedMotion = initialReducedMotion;
+    this.ambient.setReducedMotion(initialReducedMotion);
 
     if (import.meta.env.DEV) {
       this.syncDevMaskOverlays();
@@ -509,12 +513,16 @@ export class GuririScene extends Phaser.Scene {
       g.setAlpha(Phaser.Math.Linear(g.alpha, targetGlow, 0.08));
     }
 
-    this.ambient?.update(delta, state.isNight, this.player, this.cameras.main);
-
-    // Sync shadow and Y-sort depth
+    // Sync shadow and Y-sort depth before ambient occlusion evaluation
     this.shadow.setPosition(this.player.x, this.player.y + 26);
     this.player.setDepth(100 + this.player.y + 24);
     this.shadow.setDepth(this.player.depth - 1);
+
+    if (state.reducedMotion !== this.lastReducedMotion) {
+      this.lastReducedMotion = state.reducedMotion;
+      this.ambient?.setReducedMotion(state.reducedMotion);
+    }
+    this.ambient?.update(delta, state.isNight, this.player, this.cameras.main);
 
     // Pause movement when modal/dialogue is open
     if (this.transitioning || state.activeMuralId || state.diaryOpen || state.mapOpen || state.dialogue) {
