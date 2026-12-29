@@ -278,7 +278,7 @@ function checkNoMagenta(canvas, relPath, errors) {
 }
 
 export function verifyAnimAssets(assetsDir = DEFAULT_ASSETS_DIR, options = {}) {
-  const { stage = 4 } = options;
+  const { stage = 4, animPartial = false } = options;
   const errors = [];
   const checked = [];
 
@@ -494,8 +494,18 @@ export function verifyAnimAssets(assetsDir = DEFAULT_ASSETS_DIR, options = {}) {
       if (json) {
         const framesObj = json.frames ?? {};
         const speciesList = ['coqueiro', 'coqueirinho', 'mangue', 'copa_redonda', 'casuarina'];
+        const targetSpecies = animPartial
+          ? speciesList.filter((sp) =>
+              Object.keys(framesObj).some((k) => k.startsWith(`${sp}_`)),
+            )
+          : speciesList;
+
+        if (animPartial && targetSpecies.length === 0) {
+          errors.push('anim/foliage.json: --anim-partial requires at least 1 complete 8-frame species');
+        }
+
         let frameCount = 0;
-        for (const sp of speciesList) {
+        for (const sp of targetSpecies) {
           for (const sz of ['p', 'g']) {
             for (let i = 0; i < 4; i++) {
               const key = `${sp}_${sz}_${i}`;
@@ -538,9 +548,15 @@ export function verifyAnimAssets(assetsDir = DEFAULT_ASSETS_DIR, options = {}) {
       }
     }
 
-    checkSimpleAnimSheet('anim/cloud_shadows.png', 512, 512, 512, 512);
-    checkSimpleAnimSheet('anim/wind_leaf.png', 32, 8, 8, 8);
-    checkSimpleAnimSheet('anim/sand_puff.png', 32, 8, 8, 8);
+    for (const airSpec of [
+      { relPath: 'anim/cloud_shadows.png', w: 512, h: 512, fw: 512, fh: 512 },
+      { relPath: 'anim/wind_leaf.png', w: 32, h: 8, fw: 8, fh: 8 },
+      { relPath: 'anim/sand_puff.png', w: 32, h: 8, fw: 8, fh: 8 },
+    ]) {
+      if (!animPartial || fs.existsSync(path.join(assetsDir, airSpec.relPath))) {
+        checkSimpleAnimSheet(airSpec.relPath, airSpec.w, airSpec.h, airSpec.fw, airSpec.fh);
+      }
+    }
   }
 
   return { ok: errors.length === 0, checked, errors };
@@ -569,11 +585,12 @@ if (isMain) {
   const argv = process.argv.slice(2);
   const args = new Set(argv);
   const partial = args.has('--partial');
+  const animPartial = args.has('--anim-partial');
   const allowMissingGroups = partial ? new Set(['terrain', 'props']) : new Set();
   const animStage = parseAnimStage(argv);
 
   const legacyResult = verifyAssets(DEFAULT_ASSETS_DIR, { allowMissingGroups });
-  const animResult = verifyAnimAssets(DEFAULT_ASSETS_DIR, { stage: animStage });
+  const animResult = verifyAnimAssets(DEFAULT_ASSETS_DIR, { stage: animStage, animPartial });
   const errors = [...legacyResult.errors, ...animResult.errors];
   const checked = [...legacyResult.checked, ...animResult.checked];
 
@@ -586,7 +603,7 @@ if (isMain) {
   }
 
   console.log(
-    `Asset verification PASSED (${checked.length} asset(s) verified, anim-stage=${animStage}${partial ? ' [partial mode]' : ''}).`,
+    `Asset verification PASSED (${checked.length} asset(s) verified, anim-stage=${animStage}${partial ? ' [partial mode]' : ''}${animPartial ? ' [anim-partial]' : ''}).`,
   );
   for (const item of checked) {
     console.log(

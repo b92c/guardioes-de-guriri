@@ -516,7 +516,7 @@ function unmixMagentaWarm(img, bgTolerance = 75) {
 }
 
 function downsampleAreaAlpha(img, targetW, targetH, opts = {}) {
-  const { alphaGain = 1.0, alphaCutoff = 28 } = opts;
+  const { alphaGain = 1.0, alphaCutoff = 28, alphaGamma = 1.0 } = opts;
   if (img.width === targetW && img.height === targetH) return img;
   const out = createImage(targetW, targetH);
   const scaleX = img.width / targetW;
@@ -561,7 +561,9 @@ function downsampleAreaAlpha(img, targetW, targetH, opts = {}) {
       }
 
       if (alphaSum <= 0 || areaSum <= 0) continue;
-      const avgA = Math.min(255, Math.round((alphaSum / areaSum) * alphaGain));
+      const rawAvgA = alphaSum / areaSum;
+      const curvedA = alphaGamma === 1.0 ? rawAvgA : Math.pow(rawAvgA / 255, alphaGamma) * 255;
+      const avgA = Math.min(255, Math.round(curvedA * alphaGain));
       if (avgA < alphaCutoff) continue;
 
       const di = (oy * targetW + ox) * 4;
@@ -774,88 +776,178 @@ function buildWater(required) {
   }
 }
 
-function buildAir(required) {
+function buildAir(required, options = {}) {
+  const { allowPartial = false } = options;
   const airDir = path.join(RAW_ANIM_DIR, 'air');
   const rawFiles = ['cloud_shadows_raw.png', 'wind_leaf_raw.png', 'sand_puff_raw.png'];
   const missing = rawFiles.map((f) => path.join(airDir, f)).filter((p) => !fs.existsSync(p));
 
   if (missing.length > 0) {
-    if (required) {
+    if (required && !allowPartial) {
       console.error(`Faltam arquivos brutos de ar/nuvens:\n  - ${missing.join('\n  - ')}`);
       process.exit(1);
     }
-    console.log(`[SKIP] Ar/nuvens: faltam ${missing.length} arquivo(s) em ${airDir}.`);
-    return;
+    const availableCount = rawFiles.length - missing.length;
+    if (availableCount === 0) {
+      if (required) {
+        console.error(`Nenhum arquivo bruto de ar/nuvens encontrado em ${airDir}.`);
+        process.exit(1);
+      }
+      console.log(`[SKIP] Ar/nuvens: faltam ${missing.length} arquivo(s) em ${airDir}.`);
+      return;
+    }
+    console.log(
+      `[PARTIAL] Ar/nuvens: processando ${availableCount}/${rawFiles.length} arquivo(s) (faltam: ${missing.map((m) => path.basename(m)).join(', ')}).`,
+    );
   }
 
   fs.mkdirSync(OUT_ANIM_DIR, { recursive: true });
 
-  {
-    const raw = loadImage(path.join(airDir, 'cloud_shadows_raw.png'));
-    const out = raw.width === 512 && raw.height === 512 ? raw : resizeNearest(raw, 512, 512);
+  const cloudRawPath = path.join(airDir, 'cloud_shadows_raw.png');
+  if (fs.existsSync(cloudRawPath)) {
+    const raw = loadImage(cloudRawPath);
+    const out = raw.width === 512 && raw.height === 512 ? { ...raw, data: new Uint8Array(raw.data) } : resizeNearest(raw, 512, 512);
+    // Snap near-white background compression noise to pure #FFFFFF for clean MULTIPLY blend
+    for (let i = 0; i < out.width * out.height; i++) {
+      const idx = i * 4;
+      if (out.data[idx] >= 250 && out.data[idx + 1] >= 250 && out.data[idx + 2] >= 250) {
+        out.data[idx] = 255;
+        out.data[idx + 1] = 255;
+        out.data[idx + 2] = 255;
+      }
+      out.data[idx + 3] = 255;
+    }
     savePng(path.join(OUT_ANIM_DIR, 'cloud_shadows.png'), out);
     console.log('[OK] Gerado cloud_shadows.png (512x512)');
   }
 
   for (const name of ['wind_leaf', 'sand_puff']) {
-    const raw = loadImage(path.join(airDir, `${name}_raw.png`));
-    const src = raw.width === 128 && raw.height === 32 ? raw : resizeNearest(raw, 128, 32);
+    const rawPath = path.join(airDir, `${name}_raw.png`);
+    if (!fs.existsSync(rawPath)) continue;
+
+    const raw = loadImage(rawPath);
     const out = createImage(32, 8);
-    for (let col = 0; col < 4; col++) {
-      const cell = cleanChromaKey(crop(src, col * 32, 0, 32, 32), { tolerance: 60 });
-      const down = downsample4xDominant(cell, 4);
-      blit(out, down, col * 8, 0);
+
+    if (raw.width === 128 && raw.height === 32) {
+      for (let col = 0; col < 4; col++) {
+        const cell = stripDarkMagentaFringe(
+          cleanChromaKey(crop(raw, col * 32, 0, 32, 32), { tolerance: 65 }),
+        );
+        const down = downsample4xDominant(cell, 4);
+        blit(out, down, col * 8, 0);
+      }
+    } else {
+      const isSand = name === 'sand_puff';
+      const cellW = Math.floor(raw.width / 4);
+      const cellH = raw.height;
+      const cleanedCells = [];
+      const boundsList = [];
+      let maxSpan = 1;
+
+      for (let col = 0; col < 4; col++) {
+        const cell = crop(raw, col * cellW, 0, cellW, cellH);
+        const cleaned = isSand
+          ? stripDarkMagentaFringe(unmixMagentaWarm(cell, 75))
+          : stripDarkMagentaFringe(cleanChromaKey(cell, { tolerance: 75 }));
+        cleanedCells.push(cleaned);
+        const b = getOpaqueBounds(cleaned, 32);
+        boundsList.push(b);
+        if (b) {
+          maxSpan = Math.max(maxSpan, b.w, b.h);
+        }
+      }
+
+      // Uniform square crop across all 4 frames so every particle fits inside 8x8 with >= 1px transparent margin
+      const squareSide = Math.max(8, Math.ceil((maxSpan * 8) / 6.0));
+      const downOpts = isSand
+        ? { alphaGain: 1.45, alphaGamma: 0.5, alphaCutoff: 58 }
+        : { alphaGain: 1.5, alphaCutoff: 40 };
+      for (let col = 0; col < 4; col++) {
+        const cleaned = cleanedCells[col];
+        const b = boundsList[col];
+        if (!b) continue;
+        const cx = b.x + b.w / 2;
+        const cy = b.y + b.h / 2;
+        const sx = Math.max(0, Math.min(cleaned.width - squareSide, Math.round(cx - squareSide / 2)));
+        const sy = Math.max(0, Math.min(cleaned.height - squareSide, Math.round(cy - squareSide / 2)));
+        const sq = crop(cleaned, sx, sy, squareSide, squareSide);
+        const down = downsampleAreaAlpha(sq, 8, 8, downOpts);
+        blit(out, down, col * 8, 0);
+      }
     }
+
     savePng(path.join(OUT_ANIM_DIR, `${name}.png`), out);
-    console.log(`[OK] Gerado ${name}.png (32x8)`);
+    console.log(`[OK] Gerado ${name}.png (32x8, 4x1 de 8x8)`);
   }
 }
 
-function fitCanopyFramesUniform(frames4, targetW, targetH) {
-  const trimmedList = frames4.map((img) => {
+function buildFoliageFramesUniform(cleanCells4, targetW, targetH, paletteRgb) {
+  const trimmedList = cleanCells4.map((img) => {
     const b = getOpaqueBounds(img, 128);
     return b ? crop(img, b.x, b.y, b.w, b.h) : null;
   });
 
   const nonEmpty = trimmedList.filter(Boolean);
   if (nonEmpty.length === 0) {
-    return frames4.map(() => createImage(targetW, targetH));
+    return cleanCells4.map(() => createImage(targetW, targetH));
   }
 
-  // Uniform scale across all 4 frames of (species, size), leaving >= 1px transparent exterior margin
-  const maxW = Math.max(...nonEmpty.map((t) => t.width));
-  const maxH = Math.max(...nonEmpty.map((t) => t.height));
+  // Single uniform isotropic scale across all 4 frames of (species, size),
+  // fitting inside (targetW - 2) x (targetH - 2) so >= 1px transparent margin remains.
   const availW = Math.max(1, targetW - 2);
   const availH = Math.max(1, targetH - 2);
-  const uniformScale = Math.min(availW / maxW, availH / maxH);
+  const maxW = Math.max(...nonEmpty.map((t) => t.width));
+  const maxH = Math.max(...nonEmpty.map((t) => t.height));
+  let uniformScale = Math.min(availW / maxW, availH / maxH);
+  while (
+    uniformScale > 0.01 &&
+    (Math.round(maxW * uniformScale) > availW || Math.round(maxH * uniformScale) > availH)
+  ) {
+    uniformScale *= 0.995;
+  }
 
   return trimmedList.map((trimmed) => {
     const out = createImage(targetW, targetH);
     if (!trimmed) return out;
-    const nw = Math.max(1, Math.min(availW, Math.round(trimmed.width * uniformScale)));
-    const nh = Math.max(1, Math.min(availH, Math.round(trimmed.height * uniformScale)));
-    const scaled = resizeNearest(trimmed, nw, nh);
-    const dx = Math.floor((targetW - nw) / 2);
-    const dy = targetH - 1 - nh;
-    blit(out, scaled, dx, dy);
+    const down = downsampleIsotropicDominant(trimmed, uniformScale, 0.32);
+    const locked = snapToPalette(down, paletteRgb);
+    const lb = getOpaqueBounds(locked, 128);
+    if (!lb) return out;
+    const tight = crop(locked, lb.x, lb.y, lb.w, lb.h);
+    const dx = Math.floor((targetW - tight.width) / 2);
+    const dy = targetH - 1 - tight.height;
+    blit(out, tight, dx, dy);
     return out;
   });
 }
 
-function buildFoliage(required) {
+function buildFoliage(required, options = {}) {
+  const { allowPartial = false } = options;
   const foliageDir = path.join(RAW_ANIM_DIR, 'foliage');
   const speciesList = Object.keys(FOLIAGE_SPECS);
+  const availableSpecies = speciesList.filter((sp) =>
+    fs.existsSync(path.join(foliageDir, `${sp}_raw.png`)),
+  );
   const missing = speciesList
-    .map((sp) => path.join(foliageDir, `${sp}_raw.png`))
-    .filter((p) => !fs.existsSync(p));
+    .filter((sp) => !availableSpecies.includes(sp))
+    .map((sp) => path.join(foliageDir, `${sp}_raw.png`));
 
   if (missing.length > 0) {
-    if (required) {
+    if (required && !allowPartial) {
       console.error(`Faltam arquivos brutos de vegetação:\n  - ${missing.join('\n  - ')}`);
       process.exit(1);
     }
-    console.log(`[SKIP] Vegetação: faltam ${missing.length} arquivo(s) em ${foliageDir}.`);
-    return;
+    if (availableSpecies.length === 0) {
+      if (required) {
+        console.error(`Nenhum arquivo bruto de vegetação encontrado em ${foliageDir}.`);
+        process.exit(1);
+      }
+      console.log(`[SKIP] Vegetação: nenhum arquivo bruto encontrado em ${foliageDir}.`);
+      return;
+    }
+    console.log(
+      `[PARTIAL] Vegetação: processando ${availableSpecies.join(', ')} (faltam ${missing.length} espécie(s)).`,
+    );
   }
 
   let zoneVegetation = null;
@@ -868,7 +960,7 @@ function buildFoliage(required) {
   fs.mkdirSync(OUT_ANIM_DIR, { recursive: true });
 
   const entries = [];
-  for (const species of speciesList) {
+  for (const species of availableSpecies) {
     const raw = loadImage(path.join(foliageDir, `${species}_raw.png`));
     const cellW = Math.floor(raw.width / 4);
     const cellH = Math.floor(raw.height / 2);
@@ -879,18 +971,14 @@ function buildFoliage(required) {
       [1, 'g'],
     ]) {
       const target = FOLIAGE_SPECS[species][size];
-      const processedFrames = [];
+      const cleanCells = [];
       for (let col = 0; col < 4; col++) {
-        let cell = crop(raw, col * cellW, rowIdx * cellH, cellW, cellH);
-        if (cell.width !== 256 || cell.height !== 320) {
-          cell = resizeNearest(cell, 256, 320);
-        }
-        const clean = cleanChromaKey(cell, { tolerance: 65 });
-        const down = downsample4xDominant(clean, 5);
-        const locked = snapToPalette(down, paletteRgb);
-        processedFrames.push(locked);
+        const cell = crop(raw, col * cellW, rowIdx * cellH, cellW, cellH);
+        const chromaCleaned = cleanChromaKey(cell, { tolerance: 65 });
+        const fringeCleaned = stripDarkMagentaFringe(chromaCleaned);
+        cleanCells.push(fringeCleaned);
       }
-      const fittedFrames = fitCanopyFramesUniform(processedFrames, target.w, target.h);
+      const fittedFrames = buildFoliageFramesUniform(cleanCells, target.w, target.h, paletteRgb);
       for (let col = 0; col < 4; col++) {
         entries.push({
           key: `${species}_${size}_${col}`,
@@ -981,17 +1069,18 @@ function parseHeroArg(argv) {
 const argv = process.argv.slice(2);
 const only = parseOnlyArg(argv);
 const targetHero = parseHeroArg(argv);
+const allowPartial = argv.includes('--partial') || argv.includes('--partial-foliage');
 
 if (only) {
   if (only === 'heroes') buildHeroes(true, targetHero);
   else if (only === 'water') buildWater(true);
-  else if (only === 'foliage') buildFoliage(true);
-  else if (only === 'air') buildAir(true);
+  else if (only === 'foliage') buildFoliage(true, { allowPartial });
+  else if (only === 'air') buildAir(true, { allowPartial });
 } else if (targetHero) {
   buildHeroes(true, targetHero);
 } else {
   buildHeroes(false, null);
   buildWater(false);
-  buildFoliage(false);
-  buildAir(false);
+  buildFoliage(false, { allowPartial });
+  buildAir(false, { allowPartial });
 }

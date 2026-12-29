@@ -39,11 +39,19 @@ export class BootScene extends Phaser.Scene {
     this.load.spritesheet('river_overlay', '/assets/anim/river_overlay.png', { frameWidth: 128, frameHeight: 128 });
     this.load.spritesheet('shore_foam', '/assets/anim/shore_foam.png', { frameWidth: 256, frameHeight: 48 });
     this.load.spritesheet('water_glint', '/assets/anim/water_glint.png', { frameWidth: 8, frameHeight: 8 });
+
+    // Animated foliage atlas (Etapa 3)
+    this.load.atlas('foliage', '/assets/anim/foliage.png', '/assets/anim/foliage.json');
+
+    // Animated cloud shadows & wind particles (Etapa 3)
+    this.load.image('cloud_shadows', '/assets/anim/cloud_shadows.png');
+    this.load.spritesheet('wind_leaf', '/assets/anim/wind_leaf.png', { frameWidth: 8, frameHeight: 8 });
+    this.load.spritesheet('sand_puff', '/assets/anim/sand_puff.png', { frameWidth: 8, frameHeight: 8 });
   }
 
   create() {
-    // Apply NEAREST filtering only on crisp pixel/animated hero & glint textures (never global pixelArt: true)
-    for (const key of ['noah_anim', 'isis_anim', 'water_glint'] as const) {
+    // Apply NEAREST filtering only on crisp pixel/animated textures (never global pixelArt: true)
+    for (const key of ['noah_anim', 'isis_anim', 'water_glint', 'foliage', 'wind_leaf', 'sand_puff'] as const) {
       if (this.textures.exists(key)) {
         this.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
       }
@@ -65,6 +73,31 @@ export class BootScene extends Phaser.Scene {
         frameRate: 10,
         repeat: 0,
       });
+    }
+
+    // Foliage sway animations (Etapa 3 - register only when all 4 frames exist in atlas)
+    if (this.textures.exists('foliage')) {
+      const foliageTex = this.textures.get('foliage');
+      const SPECIES = ['coqueiro', 'coqueirinho', 'mangue', 'copa_redonda', 'casuarina'] as const;
+      for (const sp of SPECIES) {
+        for (const size of ['p', 'g'] as const) {
+          const animKey = `sway_${sp}_${size}`;
+          const hasAll = [0, 1, 2, 3].every((i) => foliageTex.has(`${sp}_${size}_${i}`));
+          if (hasAll && !this.anims.exists(animKey)) {
+            this.anims.create({
+              key: animKey,
+              frames: this.anims.generateFrameNames('foliage', {
+                prefix: `${sp}_${size}_`,
+                start: 0,
+                end: 3,
+              }),
+              frameRate: 4,
+              yoyo: true,
+              repeat: -1,
+            });
+          }
+        }
+      }
     }
 
     // Register hero animations from *_anim (fall back to *_hd only when *_anim is absent)
