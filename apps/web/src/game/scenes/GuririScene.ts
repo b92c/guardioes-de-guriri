@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { TRASH_LABELS, TRASH_XP } from '@guriri/shared';
 import { useGameStore } from '../../store/gameStore';
 import { HD_ZONES, WORLD_H, WORLD_W, type ZoneDef, type ZoneId } from '../map/hdZones';
+import { AmbientLayer } from '../ambient/AmbientLayer';
 
 interface Interactable {
   x: number;
@@ -40,6 +41,26 @@ export class GuririScene extends Phaser.Scene {
   private restingaWarnCooldown = 0;
   private collectedKeys = new Set<string>();
   private villainSprite?: Phaser.GameObjects.Sprite;
+  private ambient?: AmbientLayer;
+  private lastReducedMotion = false;
+
+  // Dev-only F2 placement & water-mask overlay tool state
+  private devToolActive = false;
+  private devSpeciesIdx = 0;
+  private devSize: 'p' | 'g' = 'g';
+  private devFlip = false;
+  private devSeaMaskOverlay?: Phaser.GameObjects.Image;
+  private devRiverMaskOverlay?: Phaser.GameObjects.Image;
+  private devHudText?: Phaser.GameObjects.Text;
+  private devPlacements: Array<{
+    zone: ZoneId;
+    species: string;
+    size: 'p' | 'g';
+    x: number;
+    baseY: number;
+    canopyOffsetY?: number;
+    flip?: boolean;
+  }> = [];
 
   constructor() {
     super({ key: 'GuririScene' });
@@ -53,9 +74,10 @@ export class GuririScene extends Phaser.Scene {
     this.zoneGroup = this.add.group();
     this.colliderGroup = this.physics.add.staticGroup();
 
-    // Soft shadow + HD Hero Sprite
+    // Soft shadow + Animated Hero Sprite (fallback to *_hd if *_anim absent)
     this.shadow = this.add.image(0, 0, 'char_shadow').setScale(0.75).setDepth(90);
-    this.player = this.physics.add.sprite(865, 418, `${hero}_hd`, 0);
+    const heroTex = this.textures.exists(`${hero}_anim`) ? `${hero}_anim` : `${hero}_hd`;
+    this.player = this.physics.add.sprite(865, 418, heroTex, 0);
     this.player.setScale(0.72); // ~57px tall, ideal for 1344x756 HD maps
     this.player.setCollideWorldBounds(true);
     const body = this.player.body as Phaser.Physics.Arcade.Body;
@@ -106,12 +128,158 @@ export class GuririScene extends Phaser.Scene {
 
     // Load initial zone
     this.loadZone(store.activeZone);
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.ambient?.destroy();
+      this.ambient = undefined;
+    });
+
+    if (import.meta.env.DEV) {
+      this.setupDevPlacementTool();
+    }
+  }
+
+  private setupDevPlacementTool() {
+    const speciesList = ['coqueiro', 'coqueirinho', 'mangue', 'copa_redonda', 'casuarina'] as const;
+
+    this.devHudText = this.add
+      .text(12, 64, '', {
+        fontFamily: 'monospace',
+        fontSize: '12px',
+        color: '#edf6f9',
+        backgroundColor: 'rgba(17, 24, 36, 0.86)',
+        padding: { x: 8, y: 6 },
+      })
+      .setScrollFactor(0)
+      .setDepth(3000)
+      .setVisible(false);
+
+    const refreshHud = (lastLine?: string) => {
+      if (!this.devHudText) return;
+      const sp = speciesList[this.devSpeciesIdx];
+      const latest = this.devPlacements[this.devPlacements.length - 1];
+      const latestInfo = latest
+        ? JSON.stringify({
+            species: latest.species,
+            size: latest.size,
+            x: latest.x,
+            baseY: latest.baseY,
+            ...(latest.canopyOffsetY !== undefined ? { canopyOffsetY: latest.canopyOffsetY } : {}),
+            ...(latest.flip ? { flip: true } : {}),
+          })
+        : '(clique para marcar base; Shift+clique para canopyOffsetY)';
+      this.devHudText.setText(
+        [
+          `[F2 DEV] Zona: ${this.currentZoneId} | [1-5] ${sp} | [P/G] ${this.devSize} | [F] flip=${this.devFlip}`,
+          `Último: ${lastLine ?? latestInfo} (total: ${this.devPlacements.length})`,
+        ].join('\n'),
+      );
+    };
+
+    this.input.keyboard?.on('keydown', (ev: KeyboardEvent) => {
+      if (ev.code === 'F2') {
+        this.devToolActive = !this.devToolActive;
+        this.syncDevMaskOverlays();
+        this.devHudText?.setVisible(this.devToolActive);
+        refreshHud();
+        return;
+      }
+      if (!this.devToolActive) return;
+      if (ev.key >= '1' && ev.key <= '5') {
+        this.devSpeciesIdx = Number(ev.key) - 1;
+        refreshHud();
+      } else if (ev.key === 'p' || ev.key === 'P') {
+        this.devSize = 'p';
+        refreshHud();
+      } else if (ev.key === 'g' || ev.key === 'G') {
+        this.devSize = 'g';
+        refreshHud();
+      } else if (ev.key === 'f' || ev.key === 'F') {
+        this.devFlip = !this.devFlip;
+        refreshHud();
+      }
+    });
+
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (!this.devToolActive) return;
+      const wx = Math.round(pointer.worldX);
+      const wy = Math.round(pointer.worldY);
+      const species = speciesList[this.devSpeciesIdx];
+
+      if (pointer.event.shiftKey && this.devPlacements.length > 0) {
+        const last = this.devPlacements[this.devPlacements.length - 1];
+        last.canopyOffsetY = Math.max(0, last.baseY - wy);
+        const out = {
+          species: last.species,
+          size: last.size,
+          x: last.x,
+          baseY: last.baseY,
+          canopyOffsetY: last.canopyOffsetY,
+          ...(last.flip ? { flip: true } : {}),
+        };
+        console.log(`[F2 canopyOffsetY:${last.zone}]`, JSON.stringify(out));
+        refreshHud(JSON.stringify(out));
+        return;
+      }
+
+      const entry = {
+        zone: this.currentZoneId,
+        species,
+        size: this.devSize,
+        x: wx,
+        baseY: wy,
+        ...(this.devFlip ? { flip: true } : {}),
+      };
+      this.devPlacements.push(entry);
+      const out = {
+        species: entry.species,
+        size: entry.size,
+        x: entry.x,
+        baseY: entry.baseY,
+        ...(entry.flip ? { flip: true } : {}),
+      };
+      console.log(`[F2 placement:${this.currentZoneId}]`, JSON.stringify(out));
+      refreshHud(JSON.stringify(out));
+    });
+  }
+
+  private syncDevMaskOverlays() {
+    this.devSeaMaskOverlay?.destroy();
+    this.devSeaMaskOverlay = undefined;
+    this.devRiverMaskOverlay?.destroy();
+    this.devRiverMaskOverlay = undefined;
+
+    if (!import.meta.env.DEV || !this.devToolActive) return;
+
+    const seaKey = `mask_${this.currentZoneId}_sea`;
+    if (this.textures.exists(seaKey)) {
+      this.devSeaMaskOverlay = this.add
+        .image(0, 0, seaKey)
+        .setOrigin(0, 0)
+        .setTint(0x00e5ff)
+        .setAlpha(0.38)
+        .setDepth(1900);
+    }
+
+    const riverKey = `mask_${this.currentZoneId}_river`;
+    if (this.textures.exists(riverKey)) {
+      this.devRiverMaskOverlay = this.add
+        .image(0, 0, riverKey)
+        .setOrigin(0, 0)
+        .setTint(0xffab00)
+        .setAlpha(0.38)
+        .setDepth(1901);
+    }
   }
 
   private loadZone(zoneId: ZoneId, spawnX?: number, spawnY?: number) {
     const zone: ZoneDef = HD_ZONES[zoneId];
     this.currentZoneId = zoneId;
     useGameStore.getState().setActiveZone(zoneId, zone.name);
+
+    // Clear previous ambient layer BEFORE zoneGroup.clear so BitmapMasks are cleared cleanly
+    this.ambient?.destroy();
+    this.ambient = undefined;
 
     // Clear previous zone objects
     this.zoneGroup.clear(true, true);
@@ -124,6 +292,15 @@ export class GuririScene extends Phaser.Scene {
     // 1. Illustrated HD zone background (exact match to Mapa Conceitual v5)
     const bg = this.add.image(0, 0, zone.textureKey).setOrigin(0, 0).setDepth(0);
     this.zoneGroup.add(bg);
+
+    this.ambient = new AmbientLayer(this, zoneId);
+    const initialReducedMotion = useGameStore.getState().reducedMotion;
+    this.lastReducedMotion = initialReducedMotion;
+    this.ambient.setReducedMotion(initialReducedMotion);
+
+    if (import.meta.env.DEV) {
+      this.syncDevMaskOverlays();
+    }
 
     // 2. Invisible calibrated colliders
     for (const c of zone.colliders) {
@@ -336,10 +513,16 @@ export class GuririScene extends Phaser.Scene {
       g.setAlpha(Phaser.Math.Linear(g.alpha, targetGlow, 0.08));
     }
 
-    // Sync shadow and Y-sort depth
+    // Sync shadow and Y-sort depth before ambient occlusion evaluation
     this.shadow.setPosition(this.player.x, this.player.y + 26);
     this.player.setDepth(100 + this.player.y + 24);
     this.shadow.setDepth(this.player.depth - 1);
+
+    if (state.reducedMotion !== this.lastReducedMotion) {
+      this.lastReducedMotion = state.reducedMotion;
+      this.ambient?.setReducedMotion(state.reducedMotion);
+    }
+    this.ambient?.update(delta, state.isNight, this.player, this.cameras.main);
 
     // Pause movement when modal/dialogue is open
     if (this.transitioning || state.activeMuralId || state.diaryOpen || state.mapOpen || state.dialogue) {
@@ -357,14 +540,15 @@ export class GuririScene extends Phaser.Scene {
     if (this.cursors.up.isDown || this.keys.w.isDown || v.up) vy = -1;
     else if (this.cursors.down.isDown || this.keys.s.isDown || v.down) vy = 1;
 
-    const speed = this.keys.shift.isDown ? 260 : 185;
+    const running = this.keys.shift.isDown;
+    const speed = running ? 260 : 185;
     const vec = new Phaser.Math.Vector2(vx, vy).normalize().scale(speed);
     this.player.setVelocity(vec.x, vec.y);
 
     if (vx !== 0 || vy !== 0) {
       if (Math.abs(vx) > Math.abs(vy)) this.lastDir = vx < 0 ? 'left' : 'right';
       else this.lastDir = vy < 0 ? 'up' : 'down';
-      this.player.anims.play(`${hero}_walk_${this.lastDir}`, true);
+      this.player.anims.play(`${hero}_${running ? 'run' : 'walk'}_${this.lastDir}`, true);
     } else {
       this.player.anims.play(`${hero}_idle_${this.lastDir}`, true);
     }

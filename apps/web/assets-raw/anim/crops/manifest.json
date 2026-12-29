@@ -1,0 +1,149 @@
+{
+  "generatedAt": "2026-12-27T22:58:44.854Z",
+  "crops": [
+    {
+      "file": "norte_coqueiro_0.png",
+      "zone": "norte",
+      "species": "coqueiro",
+      "idx": 0,
+      "rect": {
+        "x": 705,
+        "y": 145,
+        "w": 110,
+        "h": 100
+      }
+    },
+    {
+      "file": "norte_coqueiro_1.png",
+      "zone": "norte",
+      "species": "coqueiro",
+      "idx": 1,
+      "rect": {
+        "x": 880,
+        "y": 155,
+        "w": 90,
+        "h": 95
+      }
+    },
+    {
+      "file": "norte_coqueirinho_0.png",
+      "zone": "norte",
+      "species": "coqueirinho",
+      "idx": 0,
+      "rect": {
+        "x": 955,
+        "y": 445,
+        "w": 90,
+        "h": 90
+      }
+    },
+    {
+      "file": "centro_coqueiro_0.png",
+      "zone": "centro",
+      "species": "coqueiro",
+      "idx": 0,
+      "rect": {
+        "x": 455,
+        "y": 110,
+        "w": 90,
+        "h": 100
+      }
+    },
+    {
+      "file": "centro_coqueirinho_0.png",
+      "zone": "centro",
+      "species": "coqueirinho",
+      "idx": 0,
+      "rect": {
+        "x": 1000,
+        "y": 185,
+        "w": 85,
+        "h": 95
+      }
+    },
+    {
+      "file": "centro_mangue_0.png",
+      "zone": "centro",
+      "species": "mangue",
+      "idx": 0,
+      "rect": {
+        "x": 375,
+        "y": 515,
+        "w": 105,
+        "h": 110
+      }
+    },
+    {
+      "file": "centro_copa_redonda_0.png",
+      "zone": "centro",
+      "species": "copa_redonda",
+      "idx": 0,
+      "rect": {
+        "x": 180,
+        "y": 300,
+        "w": 90,
+        "h": 95
+      }
+    },
+    {
+      "file": "sul_casuarina_0.png",
+      "zone": "sul",
+      "species": "casuarina",
+      "idx": 0,
+      "rect": {
+        "x": 725,
+        "y": 335,
+        "w": 100,
+        "h": 140
+      }
+    },
+    {
+      "file": "sul_casuarina_1.png",
+      "zone": "sul",
+      "species": "casuarina",
+      "idx": 1,
+      "rect": {
+        "x": 795,
+        "y": 385,
+        "w": 110,
+        "h": 140
+      }
+    },
+    {
+      "file": "sul_mangue_0.png",
+      "zone": "sul",
+      "species": "mangue",
+      "idx": 0,
+      "rect": {
+        "x": 95,
+        "y": 130,
+        "w": 110,
+        "h": 120
+      }
+    },
+    {
+      "file": "barra_nova_coqueiro_0.png",
+      "zone": "barra_nova",
+      "species": "coqueiro",
+      "idx": 0,
+      "rect": {
+        "x": 540,
+        "y": 440,
+        "w": 100,
+        "h": 100
+      }
+    },
+    {
+      "file": "barra_nova_copa_redonda_0.png",
+      "zone": "barra_nova",
+      "species": "copa_redonda",
+      "idx": 0,
+      "rect": {
+        "x": 640,
+        "y": 195,
+        "w": 90,
+        "h": 95
+      }
+    }
+  ]
+}

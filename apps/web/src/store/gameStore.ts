@@ -23,6 +23,7 @@ interface GameStore {
   isNight: boolean;
   largeText: boolean;
   muted: boolean;
+  reducedMotion: boolean;
   toast: string | null;
   virtualInput: { up: boolean; down: boolean; left: boolean; right: boolean; action: boolean };
 
@@ -39,6 +40,7 @@ interface GameStore {
   toggleNight: () => void;
   toggleLargeText: () => void;
   toggleMuted: () => void;
+  toggleReducedMotion: () => void;
   showToast: (msg: string) => void;
   setVirtualInput: (patch: Partial<GameStore['virtualInput']>) => void;
 
@@ -50,6 +52,14 @@ interface GameStore {
 }
 
 let toastTimer: number | undefined;
+
+function getInitialReducedMotion(): boolean {
+  if (typeof window === 'undefined') return false;
+  const saved = window.localStorage.getItem('guriri_reduced_motion');
+  if (saved === 'true') return true;
+  if (saved === 'false') return false;
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+}
 
 export const useGameStore = create<GameStore>((set, get) => ({
   user: null,
@@ -64,6 +74,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   isNight: false,
   largeText: false,
   muted: false,
+  reducedMotion: getInitialReducedMotion(),
   toast: null,
   virtualInput: { up: false, down: false, left: false, right: false, action: false },
 
@@ -93,6 +104,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
       const next = !s.muted;
       sfx.muted = next;
       return { muted: next };
+    }),
+  toggleReducedMotion: () =>
+    set((s) => {
+      const next = !s.reducedMotion;
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('guriri_reduced_motion', String(next));
+      }
+      return { reducedMotion: next };
     }),
   showToast: (toast) => {
     set({ toast });
